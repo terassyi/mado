@@ -16,3 +16,4 @@ Mado の重要な設計判断（仕様の具体化、技術選定、トレード
 | [0001](0001-cluster-scoped-podcidr-and-5tuple-return-table.md) | クラスタ単位 PodCIDR 検証 & 5-tuple 戻り表への転換 | Accepted |
 | [0002](0002-clusterprofile-direct-discovery.md) | クラスタ間ディスカバリを `ClusterProfile` 直接 K8s API 取得へ移行 | Accepted |
 | [0003](0003-k8s-native-config-distribution.md) | K8s ネイティブ設定配信（`EgressRouterConfig` + `EgressGateway`/CA `ConfigMap` Watch）への統一 | Accepted |
+| [0004](0004-cel-admission-policies-instead-of-webhooks.md) | Admission Webhook サーバを廃止し CRD CEL & `Validating`/`MutatingAdmissionPolicy` へ統一 | Accepted |

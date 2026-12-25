@@ -14,3 +14,4 @@
 | [datapath-and-ebpf.md](datapath-and-ebpf.md) | データパス & eBPF デザイン（全 BPF マップ概要・`IpFamily`/`PacketView`/`Result` パイプライン） | Draft |
 | [router-gateway-maps.md](router-gateway-maps.md) | Router & Gateway データ構造・BPF マップ詳細設計（全 `#[repr(C)]` 定義・フラグ・ライフサイクル・メモリ試算） | Draft |
 | [data-handoff.md](data-handoff.md) | データ受け渡しデザイン（Control Plane / Data Plane / Kernel↔Userspace 境界・セッション確立・REKEY 順序） | Draft |
+| [crd-and-controller.md](crd-and-controller.md) | CRD・認証（`mado-tls`）・`mado-controller` デザイン（独立 `RootCertStore` ピニング・`KubernetesPKI`・`ClusterProfile` Reconciler） | Draft |

@@ -68,7 +68,7 @@ flowchart TD
 | `mado-node-agent` | ホスト特権配線・uRPF・UDS サーバ・`underlayCryptoGuard` | `mado-tls`, `mado-tunnel`, `quinn`, `h3`, `rustls` |
 | `mado-router` | 非特権パケット終端・TCX・QUIC/Opt-Out・UDS クライアント・`EgressRouterConfig` Watch + 自ノード CSR | `rtnetlink`（ホスト特権配線禁止） |
 | `mado-gateway` | 終端・32B `pt_sessions` + クラスタ CIDR LPM・5-tuple 戻り表・`mado_nat`・監査・`GOAWAY` ドレイン・`EgressGateway`/CA `ConfigMap` 読取専用 Watch | `rtnetlink`（ホスト特権配線禁止。`Secret`/`ClusterProfile`/書込 RBAC ゼロ） |
-| `mado-controller` | 純粋 K8s Reconciler（`EgressRouterConfig` 生成・`ClusterProfile` 取得・CA `ConfigMap` 同期）・Webhook・CSR 承認 | `aya`, `aya-ebpf`, `mado-bpf-loader`, `rtnetlink` |
+| `mado-controller` | 純粋 K8s Reconciler（`EgressRouterConfig` 生成・`ClusterProfile` 取得・CA `ConfigMap` 同期）・CSR 承認（Webhook サーバゼロ） | `aya`, `aya-ebpf`, `mado-bpf-loader`, `rtnetlink` |
 | `madoctl` | 運用者向け診断 CLI | `aya`, `aya-ebpf`, `mado-bpf-loader`, `mado-tunnel` |
 
 ---
@@ -145,7 +145,7 @@ flowchart LR
 `roadmap.md` の依存順序に沿って、必要なタイミングで以下を追加する（先回りで空文書は作らない）。
 
 1. **`abi-and-proto.md`**（M0.4, M2.1–M2.3）: `ebpf-common` 32B `PtSessionVal` / IPv4・IPv6 分離 `FlowKey` / `GwReturnFlowVal` / `FlowPin` と `proto` のワイヤ・ハッシュ・ポリシーコンパイラ・HRW・拡張 Trait・typestate 遷移詳細
-2. **`crd-and-controller.md`**（M2.4, M5.1–M5.3）: 5 CRD 型・`ClusterProfile` クライアント構築・Webhook 拒否ルール・`rustls` Verifier・`KubernetesPKI`・`EgressRouterConfig` 生成・CA 同期
+2. **`crd-and-controller.md`**（M2.4, M5.1–M5.3）: 5 CRD 型・`ClusterProfile` クライアント構築・CRD CEL / Admission Policy・`rustls` Verifier・`KubernetesPKI`・`EgressRouterConfig` 生成・CA 同期
 3. **`node-agent-and-uds.md`**（M3.1–M3.4）: `netkit L3` 配線・単一共有 uRPF・UDS RPC/同期バリア・`kube-rs` Watch・`seccomp`
 4. **`datapath-and-ebpf.md`**（M4.1–M4.5）: Router/Gateway eBPF マップ・TCX・戻り厳格検証・5-tuple 戻り表（`BPF_NOEXIST` + FIN/RST 能動削除）・Encrypted/`AF_PACKET`・`mado_nat`
 5. **`ha-rekey-and-observability.md`**（M6.1–M7.3）: HRW シャーディング・2-Slot Router 更新・3 ステップ `REKEY_DATA_SID_ACK`・Post-Drain BGP Withdraw・監査・`madoctl trace`

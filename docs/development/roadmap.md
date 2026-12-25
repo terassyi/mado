@@ -69,7 +69,7 @@ mado/
 | **L0 形式証明** | 分散プロトコル / ABI・認可 | **TLA+（or Quint）** ＋ **Kani** | PR 毎（モデル/契約変更時） |
 | **L1 単体** | `proto`・状態機械・純粋検証 | **`rstest`（テーブルドリブン）** ＋ `proptest` | 常時（1〜2 秒） |
 | **L2A eBPF 単体** | `aya-ebpf` 各プログラム | **`rstest` × `BPF_PROG_TEST_RUN`**（Linux 6.7+） | PR 毎（数秒） |
-| **L2B K8s API 単体** | Controller / Webhook / CSR / Watch | **`setup-envtest`（実 `kube-apiserver`+`etcd`）× `kube-rs`** | PR 毎（十数秒） |
+| **L2B K8s API 単体** | Controller / CEL・AdmissionPolicy / CSR / Watch | **`setup-envtest`（実 `kube-apiserver`+`etcd`）× `kube-rs`** | PR 毎（十数秒） |
 | **L3A データパス結合** | Agent + Router + GW + 実カーネル経路 | **Linux 6.7+ 5-`netns` トポロジ**（K8s なし） | PR 毎（数十秒） |
 | **L3B-1 シングル K8s E2E** | 1 クラスタ内完結 + FRR BGP/BFD | **最新 K8s `kind` 1 クラスタ** | PR 毎（数分） |
 | **L3B-2 マルチ K8s E2E** | 実 `ClusterProfile` 直接取得 + FRR BGP/BFD | **最新 K8s `kind` 2 クラスタ** | Merge / Nightly |
@@ -107,7 +107,7 @@ mado/
   - *先行検証*: `rstest` + **Kani**（上限逸脱・空 CIDR・`/0` が絶対に `Ok` にならない）。
 - **M2.3 制御メッセージ・HRW・拡張 Trait 境界（`proto`）**: UDS RPC・HRW（FNV-1a+SplitMix64）・`CONNECT-IP` 1 接続 1 ストリーム状態機械・**プラガブル `IdentityProvider` / `GatewayEndpointResolver` / `TrustBundleSource` Trait**。
   - *先行検証*: `rstest`（`S=4→5` 移動率 ~20%・2 本目 `CONNECT-IP` `409 Conflict`・UDS 不正入力拒否）。
-- **M2.4 CRD 5 種 & `ClusterProfile` 型 & Validating Webhook（`crd` / `kube-rs`）**: `mado.terassyi.net/v1alpha1` 5 CRD（`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）＋ `ClusterProfile` 型定義 ＋ Webhook 全拒否ルール。
+- **M2.4 CRD 5 種 & `ClusterProfile` 型 & CEL / `ValidatingAdmissionPolicy`（`crd` / `kube-rs`）**: `mado.terassyi.net/v1alpha1` 5 CRD（`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）＋ `ClusterProfile` 型定義 ＋ CRD CEL / `ValidatingAdmissionPolicy` 全拒否ルール。
   - *先行検証*: `setup-envtest` + `rstest`（`kube-system`/`mado-system`/`hostNetwork`・`CtNetlinkDestroy+FailClosed`・空/`/0` `allowedClusterCIDRs`・`returnFlowTable < conntrack`・SSRF URI 拒否）。
 
 ### M3：`mado-node-agent`（Linux 6.7+ `netkit` 専用・4 ステップ）
@@ -153,8 +153,8 @@ mado/
 ### M7：監査・`underlayCryptoGuard`・`madoctl`・v0.1.0 リリース（3 ステップ）
 - **M7.1 高 CPS / 規制監査ログ**: `CtNetlinkDestroy`（OTLP/Syslog バッチ）＆ `EgressRingBuf`（`NEW`+`DESTROY`＋`FailClosed`）＋ Pod-IP リース SIEM 相関。
   - *先行テスト*: `rstest` + `netns`（短命 Pod 決定的相関・バッファ満杯時 `FailClosed` 遮断・欠損メトリクス発火）。
-- **M7.2 `underlayCryptoGuard` & 例外 Mutating Webhook**: `mado-node-agent` ホスト netlink 監視→UDS 通知（既定 `AlertOnly`）、直接抜去環境向け `initContainer` 注入。
-  - *先行テスト*: `rstest` + `setup-envtest`（3 回連続失敗発火・クールダウン・Mutating Webhook 除外 NS 保護）。
+- **M7.2 `underlayCryptoGuard` & 例外 `MutatingAdmissionPolicy`**: `mado-node-agent` ホスト netlink 監視→UDS 通知（既定 `AlertOnly`）、直接抜去環境向け `MutatingAdmissionPolicy`（K8s 1.36 GA）による `initContainer` 注入。
+  - *先行テスト*: `rstest` + `setup-envtest`（3 回連続失敗発火・クールダウン・`MutatingAdmissionPolicy` 除外 NS 保護）。
 - **M7.3 `madoctl trace` & 可観測性 → `v0.1.0`**: 1 コマンド経路診断 CLI、全 `mado_*` Prometheus メトリクス・アラート・運用ドキュメント整備。
   - *先行テスト*: `rstest` + `kind` E2E（全ドロップ理由の 1 コマンド特定・必須アラートメトリクス出力確認）。
 

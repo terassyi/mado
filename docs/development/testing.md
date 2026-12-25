@@ -14,7 +14,7 @@ Mado の全ステップは **Red → Green → Refactor** の厳格 TDD で進�
 | **L0 形式証明** | 分散プロトコル / ABI・認可不変条件 | **TLA+（or Quint）** ＋ **Kani** | モデル／契約変更時・PR 毎 |
 | **L1 単体** | `proto`・純粋ロジック・状態遷移・typestate | **`rstest`（テーブルドリブン）** ＋ `proptest` | 常時（1〜2 秒） |
 | **L2A eBPF 単体** | `aya-ebpf` 各プログラム | **`rstest` × `BPF_PROG_TEST_RUN`**（Linux >= 6.7） | PR 毎（数秒） |
-| **L2B K8s API 単体** | Controller / Webhook / CSR / Watch | **`setup-envtest`**（実 `kube-apiserver`+`etcd`）× `kube-rs` | PR 毎（十数秒） |
+| **L2B K8s API 単体** | Controller / CEL・AdmissionPolicy / CSR / Watch | **`setup-envtest`**（実 `kube-apiserver`+`etcd`）× `kube-rs` | PR 毎（十数秒） |
 | **L3A データパス結合** | Agent + Router + GW + 実カーネル経路 | **Linux 6.7+ 5-`netns` トポロジ** | PR 毎（数十秒） |
 | **L3B E2E** | シングル / マルチクラスタ + MCS + FRR | **最新 K8s `kind`**（1 クラスタ / 2 クラスタ） | PR 毎 / Merge・Nightly |
 
@@ -33,7 +33,7 @@ Mado の全ステップは **Red → Green → Refactor** の厳格 TDD で進�
 ## 3. テスト作成の必須ルール
 
 1. **否定条件のテストを必ず書く**
-   - 認証・認可・PodCIDR 検証・Admission Webhook・戻り経路検証では、「正常に通る」と同等以上に **「不正入力が確実に拒否され、期待するエラー variant / ドロップ理由になること」** を検証する。
+   - 認証・認可・PodCIDR 検証・Admission Policy（CEL）・戻り経路検証では、「正常に通る」と同等以上に **「不正入力が確実に拒否され、期待するエラー variant / ドロップ理由になること」** を検証する。
 2. **テーブルドリブン（`rstest`）**
    - 境界値・Single-Stack（v4 only / v6 only）・Dual-Stack・異常系の組み合わせは `#[case(...)]` で網羅し、テスト名・ケース名は **英語** で意図が読めるようにする。
 3. **コンパイル失敗によるガードレール検証（必要に応じて）**

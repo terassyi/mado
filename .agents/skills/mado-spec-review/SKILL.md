@@ -2,7 +2,7 @@
 name: mado-spec-review
 description: >-
   Use when designing, implementing, or reviewing changes in a Mado subsystem
-  (architecture, datapath/eBPF, security/auth, CRDs/webhooks, or operations/HA)
+  (architecture, datapath/eBPF, security/auth, CRDs/admission policies, or operations/HA)
   to verify compliance with the canonical v3.0 specification invariants in docs/spec/.
 ---
 
@@ -31,9 +31,9 @@ description: >-
    - 正本: [docs/spec/security-auth.md](../../../docs/spec/security-auth.md)
    - チェック: 独立 `RootCertStore` ピニング、`allowedClients[i]` 1:1 拘束、空 CA 更新時の直近キャッシュ維持、`table inet mado_nat`（default drop・`notrack`）、秘密鍵メモリ/`tmpfs` 限定。
 
-4. **CRD・`ClusterProfile`・Admission Webhook (`crd/`, `controller/`)**
+4. **CRD・`ClusterProfile`・Admission Policy (`crd/`, `controller/`)**
    - 正本: [docs/spec/crds.md](../../../docs/spec/crds.md)
-   - チェック: API Group `mado.terassyi.net/v1alpha1` の 5 CRD（`EgressRouterConfig` 含）および `ClusterProfile` 型整合、Validating Webhook 拒否ルール（空/`/0` `allowedClusterCIDRs`、`returnFlowTable < conntrack` 等）、SPIFFE Opt-In スキーマ互換維持。
+   - チェック: API Group `mado.terassyi.net/v1alpha1` の 5 CRD（`EgressRouterConfig` 含）および `ClusterProfile` 型整合、CRD CEL / `ValidatingAdmissionPolicy` / `MutatingAdmissionPolicy` 拒否ルール（空/`/0` `allowedClusterCIDRs`、`returnFlowTable < conntrack`、`EgressNodeConfig` シングルトン等）、SPIFFE Opt-In スキーマ互換維持。
 
 5. **運用・HA・無停止更新 (`node-agent/`, `router/`, `gateway/`, `ctl/`)**
    - 正本: [docs/spec/operations.md](../../../docs/spec/operations.md)

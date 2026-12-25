@@ -6,13 +6,13 @@
 
 ## 1. Pod 動的配線の 5 必須不変条件
 
-1. **システム保護の二重ハードコード**: `hostNetwork: true` の Pod、`kube-system`、CNI Namespace、`mado-system` へのアタッチを Validating Webhook と `mado-node-agent` 実行時の二重で拒否。
+1. **システム保護の二重ハードコード**: `hostNetwork: true` の Pod、`kube-system`、CNI Namespace、`mado-system` へのアタッチを `ValidatingAdmissionPolicy`（CEL）と `mado-node-agent` 実行時の二重で拒否。
 2. **同期バリア & 起動時フルスナップショット不変条件**:
    - 新規 Pod 検知時、`mado-node-agent` は ①UDS 経由で `mado-router` に `pod_policy_map[client_pod_ip]`（`policy_group_id` + `pod_epoch`）登録完了を同期確認 → ②ホスト側 `client_uRPF_map` / `client_ifindex` 登録 → ③最後に Pod 内 `mado0` ルートを設定（逆順禁止）。
    - `mado-router` 起動またはクラッシュ再起動時は、**`/readyz = 200` を返す前に `mado-node-agent` から UDS 経由で全既存 Pod の `(pod_ip, pod_epoch)` フルスナップショット同期を完了**する。
 3. **IP 再利用 ABA 防止 & `pod_epoch` 更新**: `RTM_DELLINK` / Informer 削除 / 30s スイーパーでは `ifindex` 一致 CAS 削除を行い、同時に UDS 経由で `pod_policy_map[client_pod_ip].pod_epoch` を単調増加させることで旧 Pod 向け戻りパケットの誤配送を構造的に 0 にする。
 4. **Pod-IP リース監査イベント**: アタッチ／デタッチ（CAS）時に同期で構造化イベントを出力し短命 Pod を SIEM で決定的相関。
-5. **1st-Packet Fail-Close（`readinessGates` 廃止）**: プライベート Pod サブネットを Preflight 検証して物理 Fail-Close（直接抜去経路が残る例外環境のみ Opt-In Mutating Webhook で `initContainer` 注入）。
+5. **1st-Packet Fail-Close（`readinessGates` 廃止）**: プライベート Pod サブネットを Preflight 検証して物理 Fail-Close（直接抜去経路が残る例外環境のみ Opt-In `MutatingAdmissionPolicy` で `initContainer` 注入）。
 
 ---
 

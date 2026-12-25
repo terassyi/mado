@@ -71,7 +71,7 @@ Cilium Multi-Pool IPAM 等のエフェメラル PodCIDR に無改造対応する
 ### 4.2 高 CPS / 規制コンプライアンス監査ログ & 短命 Pod 相関
 - **`stdout` JSON 出力禁止**: 高 CPS 時の CPU 逆転を防ぐためバイナリ／バッチ OTLP または Syslog 転送のみ。
 - **モード分離**:
-  - 一般高 CPS（既定 opt-in）: `source: CtNetlinkDestroy`（1 フロー = 1 イベント）。フロー終了時発火の性質上 `onBufferFull: FailClosed` は技術的に成立しないため、**Admission Webhook で `CtNetlinkDestroy + FailClosed` を拒否**する。
+  - 一般高 CPS（既定 opt-in）: `source: CtNetlinkDestroy`（1 フロー = 1 イベント）。フロー終了時発火の性質上 `onBufferFull: FailClosed` は技術的に成立しないため、**CRD CEL（`x-kubernetes-validations`）で `CtNetlinkDestroy + FailClosed` を拒否**する。
   - **PCI-DSS / SOC2 規制クラスタ**: `enabled: true` かつ **`source: EgressRingBuf`（`NEW` + `DESTROY` 両イベント記録：GW クラッシュ時も長寿命 C2 開始証跡を保全し `FailClosed` が機能）**を必須要件とする。
 - **Pod-IP リース監査イベント（短命 Pod の 100% 決定的 SIEM 相関）**: `mado-node-agent` が Pod アタッチ／デタッチ（CAS）時に同期で `{ ts, event: "attach"|"detach", node, pod_ip, ifindex, pod_epoch, namespace, pod_name, pod_uid, service_account }` を出力する。
 

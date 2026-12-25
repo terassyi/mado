@@ -1,6 +1,6 @@
-# Mado（窓）— CRD & Admission Webhook 仕様（`mado.terassyi.net/v1alpha1`）
+# Mado（窓）— CRD & Admission Policy（CEL）仕様（`mado.terassyi.net/v1alpha1`）
 
-> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md)
+> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0004](../development/architecture-decisions/0004-cel-admission-policies-instead-of-webhooks.md)
 
 API Group: **`mado.terassyi.net/v1alpha1`**（5 CRD：`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）
 外部参照標準 API: SIG-Multicluster **`ClusterProfile`**（`multicluster.x-k8s.io/v1alpha1`）
@@ -49,7 +49,7 @@ spec:
       tcpTimeWaitTimeout: 30s
       udpStreamTimeout: 30s
       notrackTunnelPort: true          # raw notrack で UDP/4433 の conntrack 消費 0
-  returnFlowTable:                     # conntrack の 1.5〜2 倍を推奨 (Webhook で >= conntrack.maxEntries を検証)
+  returnFlowTable:                     # conntrack の 1.5〜2 倍を推奨 (CRD CEL で >= conntrack.maxEntries を検証)
     tcpMaxEntries: 2097152
     udpMaxEntries: 524288
   drain:
@@ -59,7 +59,7 @@ spec:
     enabled: false                     # 非規制クラスタ既定 false; PCI-DSS/SOC2 は enabled: true + EgressRingBuf (NEW+DESTROY) 必須
     source: CtNetlinkDestroy           # CtNetlinkDestroy (高CPS 1フロー1イベント) | EgressRingBuf (規制環境 NEW+DESTROY)
     sink: OtlpBatch                    # OtlpBatch | SyslogBatch (stdout JSON 禁止)
-    onBufferFull: DropAndAlert         # DropAndAlert | FailClosed (Webhook で CtNetlinkDestroy + FailClosed は拒否)
+    onBufferFull: DropAndAlert         # DropAndAlert | FailClosed (CRD CEL で CtNetlinkDestroy + FailClosed は拒否)
   tls:
     fipsMode: false                    # true 時: aws-lc-fips + TLS 1.3 AES-GCM 強制
     minClientCertTTLMinutes: 5         # 回転嵐 DoS 防止下限 (1h 標準 SPIRE SVID 受容)
@@ -220,7 +220,7 @@ spec:
 
 ---
 
-## 4. `EgressRoute` & `EgressRouterConfig` & Admission Webhook 不変条件
+## 4. `EgressRoute` & `EgressRouterConfig` & Admission Policy（CEL）不変条件
 
 ### 4.1 `EgressRoute`（Workload クラスタ・Namespace-scoped）
 - `EgressBackend.spec.egressPolicy` の範囲外要求は `Accepted=False (Reason: PolicyViolation)` ＋コンパイル時 `POOL_BLACKHOLE`。
@@ -235,11 +235,11 @@ spec:
   - `backends[]`: `ClusterProfile` から解決済みのシャード別エンドポイント一覧（`{ address, port, kind: PodIP|LoadBalancerVIP, ready, terminating }`）および解決済み Gateway CA（`caBundlePEM`）
 - `.status` には宣言的判定のみ記録し、動的件数は Prometheus メトリクス専用とする。
 
-### 4.3 Validating / Mutating Admission Webhook 必須拒否ルール
-1. `hostNetwork: true` の Pod、`kube-system`、CNI Namespace、`mado-system` へのアタッチを拒否（`mado-node-agent` 実行時チェックと二重防御）。
-2. `auditLog.source == CtNetlinkDestroy` かつ `onBufferFull == FailClosed` の矛盾組み合わせを拒否。
-3. `allowedClients[].authMethods[]` 内の重複 `trustDomain` / 重複パターン、および `allowedClusterCIDRs` の空配列・`/0` CIDR を拒否。
-4. `returnFlowTable.tcpMaxEntries < nat.conntrack.maxEntries`（3 層タイムアウト／容量不変条件違反）を拒否。
-5. `spiffeBundleEndpoint.url` の非 `https://`・リンクローカル/メタデータ IP（SSRF）・TLS 信頼ピン欠落を拒否。
-6. `EgressNodeConfig` の複数作成（シングルトン違反）および `StaticPartner` での不正更新戦略を拒否。
-7. Opt-In Mutating Webhook（Worker ノードに直接インターネット抜去経路が残る例外環境のみ）: 対象 Namespace 限定（`kube-system` 除外、`failurePolicy: Fail`）で超軽量 `initContainer` を注入し 1st-Packet Fail-Close を保証。
+### 4.3 CRD CEL / `ValidatingAdmissionPolicy` / `MutatingAdmissionPolicy` 必須ルール（Webhook サーバゼロ）
+1. `hostNetwork: true` の Pod、`kube-system`、CNI Namespace、`mado-system` へのアタッチを `ValidatingAdmissionPolicy`（CEL）と `mado-node-agent` 実行時の二重で拒否。
+2. `auditLog.source == CtNetlinkDestroy` かつ `onBufferFull == FailClosed` の矛盾組み合わせを `EgressGateway` CRD CEL で拒否。
+3. `allowedClients[].authMethods[]` 内の重複 `trustDomain` / 重複パターン、および `allowedClusterCIDRs` の空配列・`/0` CIDR を `EgressGateway` CRD CEL（`cidr()` 標準関数）で拒否。
+4. `returnFlowTable.tcpMaxEntries < nat.conntrack.maxEntries`（3 層タイムアウト／容量不変条件違反）を `EgressGateway` CRD CEL で拒否。
+5. `spiffeBundleEndpoint.url` の非 `https://`・リンクローカル/メタデータ IP（SSRF）・TLS 信頼ピン欠落を CRD CEL（`url()` / `ip()` / `cidr()`）で拒否（DNS Rebinding は実行時クライアントの解決 IP 検証で防御）。
+6. `EgressNodeConfig` のシングルトン違反（`metadata.name == 'default'` 強制）を `ValidatingAdmissionPolicy` / CRD CEL で、`StaticPartner` での不正更新戦略を CRD CEL で拒否。
+7. Opt-In `MutatingAdmissionPolicy`（K8s 1.36 GA・Worker ノードに直接インターネット抜去経路が残る例外環境のみ）: 対象 Namespace 限定（`kube-system` / `mado-system` 除外、`failurePolicy: Fail`・`kube-apiserver` インプロセス実行）で超軽量 `initContainer` を注入し 1st-Packet Fail-Close を保証。

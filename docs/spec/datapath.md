@@ -58,7 +58,7 @@ Cilium Multi-Pool IPAM や動的／エフェメラル PodCIDR に無改造対応
 - Gateway の `pt_sessions[data_sid]`（max `65,536`, 失敗時 Fail-Close `503`）構造体 `PtSessionVal` を **厳密 32 バイト（65,536 件で値部 2 MiB）** に固定する：
   - `peer_ip[16B]` + `router_session_id[4B]` + `cluster_id[4B]` + `outer_af / port_shift / base_port_shifted / flags[8B]` = **32 B**。
 - `eth0 tcx/ingress` で ① `pt_sessions[data_sid]` により `peer_ip` と `(sport >> port_shift == base_port_shifted)` を検証し、② IPv4/IPv6 別 **`cluster_cidrs` LPM Trie**（数十〜1,024 エントリ、< 100 KiB）を引いて **`owner_cluster_id == session.cluster_id`** を必須検証する。
-- 未登録・不一致の `inner_src_ip` は即 `TCX_DROP` ＋ `mado_gateway_spoofed_src_ip_drops_total` 計上とする。空の `allowedClusterCIDRs`・`/0` CIDR は Admission Webhook とロード時の二重で拒否する。
+- 未登録・不一致の `inner_src_ip` は即 `TCX_DROP` ＋ `mado_gateway_spoofed_src_ip_drops_total` 計上とする。空の `allowedClusterCIDRs`・`/0` CIDR は CRD CEL（`x-kubernetes-validations`）とロード時の二重で拒否する。
 
 ### 4.2 Encrypted (QUIC) & GSO パススルー経路でのクラスタ PodCIDR 検証
 - `0x40`（QUIC Datagrams → `Quinn`）および `gso_size > 0` パススルー経路は `pt_sessions` eBPF を経由しないため、**Gateway ユーザー空間が `gw-user (AF_PACKET)` へ投入する直前に必ず `inner_src_ip ∈ session.allowed_cluster_cidrs`（v4/v6・空配列時は即拒否）を検証**し、不一致時は破棄＋`mado_gateway_spoofed_src_ip_drops_total` を計上する。
