@@ -18,6 +18,7 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 - テスト戦略・Fake/形式検証: [docs/development/testing.md](docs/development/testing.md)
 - Git / PR / 英語レビュー規約: [docs/development/git-workflow.md](docs/development/git-workflow.md)
 - エージェント運用・確認ゲート: [docs/development/agent-workflow.md](docs/development/agent-workflow.md)
+- サブエージェント独立レビュー & オーケストレーション: [docs/development/review-orchestration.md](docs/development/review-orchestration.md)
 - ADR（設計判断ログ）: [docs/development/architecture-decisions/README.md](docs/development/architecture-decisions/README.md)
 
 ## 2. 技術前提 & クリーンルーム方針
@@ -55,9 +56,12 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 ## 5. 開発ワークフロー（厳格 TDD）
 
 - [docs/development/roadmap.md](docs/development/roadmap.md) のマイルストーン（M0〜M7）とステップ単位で進める。
-- 各ステップは **型定義・Trait・関数シグネチャ（外部仕様）の事前レビュー → Red → Green → Refactor** を厳守する（詳細: [docs/development/agent-workflow.md](docs/development/agent-workflow.md)）。
+- 各ステップは **ゲート A（外部仕様カード事前レビュー）→ Red（別サブエージェント）→ Green（別サブエージェント・テスト編集禁止）→ Refactor → ゲート B（3 観点独立レビュー）→ 最終確認** で進める（詳細: [docs/development/agent-workflow.md](docs/development/agent-workflow.md)）。
+- **セッション単位 & エスカレーション**: 原則 1 ステップ＝1 セッション / 1 PR。同一エラー / `BLOCK` 2 回連続・仕様曖昧/矛盾・破壊的変更・新規 `unsafe`/権限境界変更・新規外部クレート追加は必ず停止して人間に確認する。
+- **仕様トレーサビリティ**: 重要な不変条件には `spec: <file>.md §X.Y` 参照タグを残す。
 - **関数型プログラミング・型安全・typestate 徹底**: 可能な限りすべての状態遷移・ビルダー・ハンドシェイクに typestate を使い、I/O・OS 境界には最初から Mockable Trait（静的ディスパッチ既定、動的差し替え時のみ `Arc<dyn Trait>`）を切る。
 - **仕様・設計の曖昧さは独断で仮定しない**: 不明点や新規外部クレート追加があれば必ず立ち止まって確認すること。
+- **技術的公平さ・非迎合**: ユーザーの意見・提案・仮説にも無批判に靡かず、正本仕様・型安全・技術的根拠に基づいて中立に評価する。欠点・リスク・矛盾があれば率直に指摘し、代替案とトレードオフを示す。
 - テストピラミッド:
   - **L0**: TLA+（または Quint）＋ Kani
   - **L1**: `rstest`（テーブルドリブン）＋ `proptest`
@@ -73,4 +77,6 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 
 - `mado-tdd-step`: ロードマップの 1 ステップを Red → Green → Refactor で進める手順
 - `mado-spec-review`: 変更対象領域の `docs/spec/*.md` 必須不変条件チェックリスト
+- `mado-review`: 型定義・関数外部仕様・ガードレール重視のセルフレビュー / PR レビュー手順
+- `mado-orchestrate-review`: 仕様検証・外部仕様・技術的妥当性の 3 観点で独立サブエージェント並列レビューを行う手順
 - `mado-verify`: 依存境界チェック・Cargo/検証コマンドの実行手順
