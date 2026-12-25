@@ -1,0 +1,10 @@
+# Architecture Decision Records (ADR)
+
+Mado の重要な設計判断（仕様の具体化、技術選定、トレードオフ、境界設計）を記録する場所です。
+
+- **言語**: 日本語（`docs/spec/`・`docs/development/` と統一）
+- **ファイル名**: `NNNN-short-kebab-title.md`（例: `0001-typestate-for-handshake.md`）
+- **テンプレート**: [0000-template.md](0000-template.md)
+- **運用方針**:
+  - 既存の ADR は原則書き換えず、方針が変わった場合は新しい ADR を追加して旧 ADR のステータスを `Superseded by NNNN` に更新する。
+  - 進捗ログではなく「なぜその設計を選んだか」だけを残す（進捗正本は Git 履歴・PR・[../roadmap.md](../roadmap.md)）。
