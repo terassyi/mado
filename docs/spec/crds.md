@@ -26,7 +26,8 @@ spec:
     maxUnavailable: 1
   service:
     type: ClusterIP                    # ClusterIP (Pod IP 直接到達) | LoadBalancer (VIP 公開)
-    port: 4433
+    port: 4433                         # 純粋 QUIC / HTTP/3 / RFC 9484 ポート
+    plaintextGenevePort: 6081          # Opt-Out 標準 Geneve (RFC 8926) ポート (変更可; ADR 0007)
     ipFamilyPolicy: PreferDualStack
   egressInterface: net1                # Multus 外部 VLAN 直結 (または専用 NIC)
   nat:
@@ -48,7 +49,7 @@ spec:
       tcpEstablishedTimeout: 1800s
       tcpTimeWaitTimeout: 30s
       udpStreamTimeout: 30s
-      notrackTunnelPort: true          # raw notrack で UDP/4433 の conntrack 消費 0
+      notrackTunnelPort: true          # raw notrack で UDP/4433 および Geneve UDP/6081 の conntrack 消費 0
   returnFlowTable:                     # conntrack の 1.5〜2 倍を推奨 (CRD CEL で >= conntrack.maxEntries を検証)
     tcpMaxEntries: 2097152
     udpMaxEntries: 524288
@@ -145,19 +146,11 @@ kind: EgressBackend
 metadata:
   name: prod-internet
 spec:
-  dataMode: PlaintextOptOut            # 既定: Encrypted
-  optOutFallback: Encrypted            # Fail-Safe 既定
+  dataMode: PlaintextOptOut            # 既定: Encrypted（明示設定のみ・自動フォールバックなし / ADR 0006）
   connectionActivation: OnDemand       # OnDemand (既定: マッチPod>=1時のみ接続, idleTTL=5m) | Always
   quicControl:
     keepAliveIntervalSeconds: 1
     deadTimeoutSeconds: 4
-  underlayCryptoGuard:                 # mado-node-agent (host netlink) -> UDS 通知 (CustomCommand 禁止)
-    enabled: true
-    probeType: CiliumWireGuard         # CiliumWireGuard | XfrmIPsec
-    checkIntervalSeconds: 5
-    failureThreshold: 3
-    recoveryCooldownSeconds: 300
-    onViolation: AlertOnly             # AlertOnly (既定) | FallbackToEncrypted
   rssEntropyPorts: 8                   # 既定 8 (最大 16, 2の冪乗; 49152+slot*N 予約帯; 複数 GW 分散 VIP 時は自動 N=1)
   encryptedConnsPerGateway: 1          # 1..4 (Encrypted モード専用; PlaintextOptOut は常に 1 接続/GW)
   sharding:
@@ -230,7 +223,7 @@ spec:
 - `mado-controller (workload)` が `EgressBackend` ごとに 1 オブジェクト生成（デバウンス 1s、数 KB）。
 - `mado-router` が Watch する唯一の実行設定 CRD であり、以下を解決済みで保持する：
   - `policyGeneration`: ポリシー実質変更時のみ単調増加（`cfg.policy_gen++` のトリガ；エンドポイント変化のみでは上げない）
-  - 実行パラメータ（`dataMode`, `optOutFallback`, `rssEntropyPorts`, `quicControl`, `underlayCryptoGuard` 等）
+  - 実行パラメータ（`dataMode`, `rssEntropyPorts`, `quicControl` 等）
   - `policyGroups[]`: `(id, namespace, podSelector)` → 検証済み許可/拒否 CIDR・プロトコル・ポート・`newFlowsPerSecPerPod`（解決済み Pod IP は含めない）
   - `backends[]`: `ClusterProfile` から解決済みのシャード別エンドポイント一覧（`{ address, port, kind: PodIP|LoadBalancerVIP, ready, terminating }`）および解決済み Gateway CA（`caBundlePEM`）
 - `.status` には宣言的判定のみ記録し、動的件数は Prometheus メトリクス専用とする。

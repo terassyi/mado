@@ -11,7 +11,7 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 - データパス・eBPF・32B `pt_sessions`・5-tuple 戻り表・3 層タイムアウト: [docs/spec/datapath.md](docs/spec/datapath.md)
 - 認証・ゼロトラスト・クラスタ単位 PodCIDR・監査・`mado_nat`: [docs/spec/security-auth.md](docs/spec/security-auth.md)
 - 5 CRD（`EgressRouterConfig` 含）・`ClusterProfile`・CRD CEL / Admission Policy 不変条件: [docs/spec/crds.md](docs/spec/crds.md)
-- Pod 動的配線・HRW・3 層 Zero-Drop・`REKEY_DATA_SID_ACK`・BGP/BFD: [docs/spec/operations.md](docs/spec/operations.md)
+- Pod 動的配線・HRW・3 層 Zero-Drop・3 ステップ HTTP/3 `REKEY`・BGP/BFD: [docs/spec/operations.md](docs/spec/operations.md)
 - 全体デザイン: [docs/design/overview.md](docs/design/overview.md)
 - クリーンルーム実装ロードマップ（M0〜M7・31 ステップ）: [docs/development/roadmap.md](docs/development/roadmap.md)
 - コードスタイル & 実装規約: [docs/development/code-style.md](docs/development/code-style.md)

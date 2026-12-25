@@ -60,11 +60,11 @@ Cilium Multi-Pool IPAM 等のエフェメラル PodCIDR に無改造対応する
 
 ---
 
-## 4. `table inet mado_nat`（Default Drop）& 監査ログ & `underlayCryptoGuard`
+## 4. `table inet mado_nat`（Default Drop）& 監査ログ
 
 ### 4.1 Gateway `nftables` 防御
 - `table inet mado_nat` の `forward` / `input` チェーンは **`policy drop`** とし、`ct mark 0x100 ct state established,related` 以外の戻り通過を禁止。
-- `raw prerouting` / `output` で `UDP/4433 notrack` を設定しトンネル自体の conntrack 消費をゼロ化。
+- `raw prerouting` / `output` で `UDP/4433`（および Opt-Out 有効時は Geneve `UDP/6081`）に `notrack` を設定しトンネル自体の conntrack 消費をゼロ化。
 - `deniedDestinationCIDRs` に IPv4 特殊網に加え、IPv6（`::1/128`, `fe80::/10`, `fc00::/7`, `ff00::/8`, **`::ffff:0:0/96`**）および **Gateway `eth0` アンダーレイ CIDR・`egressInterface` (`net1`) ToR BGP ピア IP** を自動内蔵拒否。
 - `masquerade` / `snat` は `fully-random`（`NF_NAT_RANGE_PROTO_RANDOM_FULLY`）必須、`tcp_loose=0`。
 
@@ -74,8 +74,4 @@ Cilium Multi-Pool IPAM 等のエフェメラル PodCIDR に無改造対応する
   - 一般高 CPS（既定 opt-in）: `source: CtNetlinkDestroy`（1 フロー = 1 イベント）。フロー終了時発火の性質上 `onBufferFull: FailClosed` は技術的に成立しないため、**CRD CEL（`x-kubernetes-validations`）で `CtNetlinkDestroy + FailClosed` を拒否**する。
   - **PCI-DSS / SOC2 規制クラスタ**: `enabled: true` かつ **`source: EgressRingBuf`（`NEW` + `DESTROY` 両イベント記録：GW クラッシュ時も長寿命 C2 開始証跡を保全し `FailClosed` が機能）**を必須要件とする。
 - **Pod-IP リース監査イベント（短命 Pod の 100% 決定的 SIEM 相関）**: `mado-node-agent` が Pod アタッチ／デタッチ（CAS）時に同期で `{ ts, event: "attach"|"detach", node, pod_ip, ifindex, pod_epoch, namespace, pod_name, pod_uid, service_account }` を出力する。
-
-### 4.3 `underlayCryptoGuard`（PlaintextOptOut 向けアクティブ暗号監視）
-- ホスト側 `mado-node-agent` がホスト netlink で Cilium WireGuard / XFRM IPsec 状態を監視し、ローカル UDS 経由で `mado-router` へ通知（`CustomCommand` 禁止）。
-- `failureThreshold: 3`（15s）＋ `recoveryCooldownSeconds: 300` により単発誤検知フラッピングを防止。
-- 既定は `onViolation: AlertOnly`（5,000 ノード一斉誤検知による Encrypted CPU メルトダウン防止）。PCI-DSS 等の規制セグメントでは `dataMode: Encrypted` 強制または Encrypted 余力 Preflight 済み `onViolation: FallbackToEncrypted` を必須とする。
+- **トランスポートモードの明示管理（ADR 0006）**: `Encrypted` と `PlaintextOptOut` の切替は `EgressBackend.spec.dataMode` の明示設定のみで管理し、暗黙の自動フォールバックは行わない。`PlaintextOptOut` 利用時のアンダーレイ暗号監視は基盤・CNI 側の監視系へ委譲する。

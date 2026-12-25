@@ -14,9 +14,9 @@
 |---|---|---|
 | [**architecture.md**](architecture.md) | 全体構成・権限分離 | プラットフォーム前提・不変条件、2-DaemonSet 権限分離（5 バイナリ）、End-to-End パケット経路、現実的メモリ予算 |
 | [**datapath.md**](datapath.md) | データパス・eBPF | Flow-First `rt_flow_table`、戻り厳格検証、Opt-Out 予約帯マルチポート RSS、ゼロ `bpf_loop` ENCAP、32B `pt_sessions` + クラスタ CIDR LPM、5-tuple 戻り表（`BPF_NOEXIST` + FIN/RST 能動削除）、3 層タイムアウト・サイジング |
-| [**security-auth.md**](security-auth.md) | 認証・ゼロトラスト・監査 | プラガブル認証（`KubernetesPKI` 既定 / `SpiffeWorkloadAPI` Opt-In）、独立 `RootCertStore` ピニング、クラスタ単位 `allowedClusterCIDRs` 防御、脅威モデル、K8s 最小 RBAC 配信、`table inet mado_nat`、高 CPS/規制監査、`underlayCryptoGuard` |
+| [**security-auth.md**](security-auth.md) | 認証・ゼロトラスト・監査 | プラガブル認証（`KubernetesPKI` 既定 / `SpiffeWorkloadAPI` Opt-In）、独立 `RootCertStore` ピニング、クラスタ単位 `allowedClusterCIDRs` 防御、脅威モデル、K8s 最小 RBAC 配信、`table inet mado_nat`、高 CPS/規制監査 |
 | [**crds.md**](crds.md) | Kubernetes API・CRD | `mado.terassyi.net/v1alpha1` 5 CRD（`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）、`ClusterProfile` 連携、CRD CEL / Admission Policy 不変条件 |
-| [**operations.md**](operations.md) | 運用・HA・無停止手順 | Pod 動的配線 5 不変条件、HRW シャーディング、3 層 Zero-Drop アップグレード、3 ステップ `REKEY_DATA_SID_ACK`、Post-Drain BGP `/32` Withdraw・BFD、PKI→SPIFFE 無停止ライブ移行、`madoctl trace` & 必須アラート |
+| [**operations.md**](operations.md) | 運用・HA・無停止手順 | Pod 動的配線 5 不変条件、HRW シャーディング、3 層 Zero-Drop アップグレード、3 ステップ HTTP/3 `REKEY`、Post-Drain BGP `/32` Withdraw・BFD、PKI→SPIFFE 無停止ライブ移行、`madoctl trace` & 必須アラート |
 
 ---
 

@@ -50,7 +50,7 @@ Cilium の BPF マップ設計ベストプラクティスを取り入れ、以�
 | マップ名 | BPF Map Type | Key → Value | Max Entries | Flags | 書込者 / 読取者 | 役割 |
 |---|---|---|---|---|---|---|
 | `pt_sessions` | `HASH` | `u64 (data_session_id)` → `PlaintextSessionEntry` (32B) | `65,536` | `NO_PREALLOC \| RDONLY_PROG` | GW 書 / `eth0` ingress 読 | Opt-Out 送信元 IP・ポート帯・`cluster_id` 検証（満杯時 Fail-Close `503`） |
-| `router_sessions` | `HASH` | `u32 (router_session_id)` → `RouterSessionEntry` (32B) | `65,536` | `NO_PREALLOC \| RDONLY_PROG` | GW 書 / `gw-kern` egress 読 | `REKEY_DATA_SID_ACK` 用の 1 段間接参照（5-tuple 表書き換え 0） |
+| `router_sessions` | `HASH` | `u32 (router_session_id)` → `RouterSessionEntry` (32B) | `65,536` | `NO_PREALLOC \| RDONLY_PROG` | GW 書 / `gw-kern` egress 読 | 3 ステップ HTTP/3 `REKEY` 用の 1 段間接参照（5-tuple 表書き換え 0） |
 | `cluster_cidrs_lpm_v4` / `_v6` | `LPM_TRIE` | `LpmKey<ClusterCidrDataIpv4/Ipv6>` → `u32 (cluster_id)` | `1,024` | `NO_PREALLOC \| RDONLY_PROG` | GW 書 / `eth0` ingress 読 | クラスタ単位 `allowedClusterCIDRs` 検証（Multi-Pool 複数 CIDR 対応） |
 | `gw_return_flows_tcp_v4` / `_v6` | `LRU_HASH` | `FlowTupleIpv4/Ipv6` → `GatewayReturnFlowEntry` (16B) | `2,097,152`（`conntrack` の 2 倍） | 任意 `NO_COMMON_LRU` | TCX 読書（新規 **`BPF_NOEXIST`** + FIN/RST 削除） | TCP 5-tuple 戻り表（既存ヒット時書込 0） |
 | `gw_return_flows_udp_v4` / `_v6` | `LRU_HASH` | `FlowTupleIpv4/Ipv6` → `GatewayReturnFlowEntry` (16B) | `524,288`（`conntrack` の 1.5–2 倍） | 任意 `NO_COMMON_LRU` | TCX 読書（新規 **`BPF_NOEXIST`**） | UDP / ICMP 5-tuple 戻り表 |
@@ -157,15 +157,15 @@ flowchart LR
   end
 
   S --> RI
-  RI -->|"UDP/4433"| GI
+  RI -->|"UDP/4433 (QUIC) / UDP/6081 (Geneve)"| GI
   GI -->|"nftables mado_nat"| Ext["External Network"]
   Ext -->|"nftables reverse NAT"| GE
-  GE -->|"UDP/4433"| RE
+  GE -->|"UDP/4433 (QUIC) / UDP/6081 (Geneve)"| RE
   RE -->|"bpf_redirect(mado-in)"| Pod["Client Pod"]
 ```
 
 1. **`netkit_peer`（Host・`mado-node-agent`）**: `client_urpf_map[ifindex]` で Source IP Lock → `router_state_map[1]` が 0（定常）なら即 `active` Router へ転送、非 0（更新窓中）のみ `client_router_pin_map` で新旧振り分け。
-2. **`router_mado_in_ingress<F: IpFamily>`**: 最先頭で `rt_flow_table` を引き `policy_generation` + `pod_epoch` 一致なら即転送。ミス時は `DRAINING_NO_NEW_FLOWS` なら即 `Err(DropReason::DrainingNoNewFlows)`、定常時はレートクォータ → `pod_policy_map` → `route_policy_lpm` → `PERCPU` RR → MSS Clamping → `BPF_F_ADJ_ROOM_ENCAP_*`（または Encrypted 時は `Ok(ForwardAction::Pass)` で QUIC へ）。
-3. **`router_eth0_ingress<F: IpFamily>`**: Opt-Out 時は `0x1E47` + `data_session_id` + ポート帯検証 → デカプセル化 → 逆 5-tuple（ICMP Error は埋め込み元 5-tuple）で `rt_flow_table` 照合 ＋ `pod_epoch` ＋ `policy_generation` 検証 → `mado-in` へリダイレクト。
-4. **`gateway_eth0_ingress<F: IpFamily>`**: `0x40`（QUIC）または `gso_size > 0` は `Ok(ForwardAction::Pass)` でユーザー空間（Quinn）へ。`0x1E47` は `pt_sessions`（32B）検証 → `cluster_cidrs_lpm` でクラスタ所属確認 → `gw_return_flows` 照合（一致時書込 0、新規のみ `BPF_NOEXIST`、他セッション上書き試行は `Err(DropReason::ReturnFlowHijack)`、TCP FIN/RST 観測時は能動削除）→ デカプセル化して `table inet mado_nat` へ。
-5. **`gateway_gw_kern_egress<F: IpFamily>`**: `mado_nat` で逆 NAT された戻りパケットを逆 5-tuple で `gw_return_flows` 照合（TCP FIN/RST 観測時は能動削除）→ `router_sessions[router_session_id]`（32B）から最新 `active_data_session_id` と宛先を取得 → Opt-Out ならカーネルネイティブ ENCAP して `bpf_redirect_neigh(eth0)`、Encrypted なら `gw-user`（Quinn）へ。
+2. **`router_mado_in_ingress<F: IpFamily>`**: 最先頭で `rt_flow_table` を引き `policy_generation` + `pod_epoch` 一致なら即転送。ミス時は `DRAINING_NO_NEW_FLOWS` なら即 `Err(DropReason::DrainingNoNewFlows)`、定常時はレートクォータ → `pod_policy_map` → `route_policy_lpm` → `PERCPU` RR → MSS Clamping → Geneve（RFC 8926, 20B）`BPF_F_ADJ_ROOM_ENCAP_*`（または Encrypted 時は `Ok(ForwardAction::Pass)` で QUIC へ）。※ `netkit L3` 上での `BPF_F_ADJ_ROOM_ENCAP_L2(20)` と `validate_xmit_skb()` の相互作用は `M0.2`/`M4.3` で実 Linux ≥ 6.7 カーネル検証し、必要時は `BPF_F_ADJ_ROOM_ENCAP_L4_UDP`＋オフセット調整等へ切替。
+3. **`router_eth0_ingress<F: IpFamily>`**: Opt-Out（Geneve UDP/6081）時は Geneve 20B ヘッダ（`Protocol Type` + `data_session_id` Option TLV）＋ポート帯検証 → デカプセル化 → 逆 5-tuple（ICMP Error は埋め込み元 5-tuple）で `rt_flow_table` 照合 ＋ `pod_epoch` ＋ `policy_generation` 検証 → `mado-in` へリダイレクト。
+4. **`gateway_eth0_ingress<F: IpFamily>`**: `UDP/4433`（純粋 QUIC）または `gso_size > 0` は `Ok(ForwardAction::Pass)` でユーザー空間（Quinn）へ（ポート分離により RFC 9287 QUIC Fixed Bit Greasing と非衝突）。`UDP/6081`（Geneve）は Geneve Option TLV から `data_session_id` を抽出 → `pt_sessions`（32B）検証 → `cluster_cidrs_lpm` でクラスタ所属確認 → `gw_return_flows` 照合（一致時書込 0、新規のみ `BPF_NOEXIST`、他セッション上書き試行は `Err(DropReason::ReturnFlowHijack)`、TCP FIN/RST 観測時は能動削除）→ デカプセル化して `table inet mado_nat` へ。
+5. **`gateway_gw_kern_egress<F: IpFamily>`**: `mado_nat` で逆 NAT された戻りパケットを逆 5-tuple で `gw_return_flows` 照合（TCP FIN/RST 観測時は能動削除）→ `router_sessions[router_session_id]`（32B）から最新 `active_data_session_id` と宛先を取得 → Opt-Out ならカーネルネイティブ Geneve ENCAP して `bpf_redirect_neigh(eth0)`、Encrypted なら `gw-user`（Quinn）へ。

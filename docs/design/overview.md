@@ -65,7 +65,7 @@ flowchart TD
 
 | バイナリ | 責務境界 | 禁止依存 |
 |---|---|---|
-| `mado-node-agent` | ホスト特権配線・uRPF・UDS サーバ・`underlayCryptoGuard` | `mado-tls`, `mado-tunnel`, `quinn`, `h3`, `rustls` |
+| `mado-node-agent` | ホスト特権配線・uRPF・gRPC over UDS サーバ・Pod-IP リース監査 | `mado-tls`, `mado-tunnel`, `quinn`, `h3`, `rustls` |
 | `mado-router` | 非特権パケット終端・TCX・QUIC/Opt-Out・UDS クライアント・`EgressRouterConfig` Watch + 自ノード CSR | `rtnetlink`（ホスト特権配線禁止） |
 | `mado-gateway` | 終端・32B `pt_sessions` + クラスタ CIDR LPM・5-tuple 戻り表・`mado_nat`・監査・`GOAWAY` ドレイン・`EgressGateway`/CA `ConfigMap` 読取専用 Watch | `rtnetlink`（ホスト特権配線禁止。`Secret`/`ClusterProfile`/書込 RBAC ゼロ） |
 | `mado-controller` | 純粋 K8s Reconciler（`EgressRouterConfig` 生成・`ClusterProfile` 取得・CA `ConfigMap` 同期）・CSR 承認（Webhook サーバゼロ） | `aya`, `aya-ebpf`, `mado-bpf-loader`, `rtnetlink` |
@@ -105,14 +105,14 @@ flowchart TD
 flowchart LR
   Pod["Client Pod (mado0)"] -->|"netkit L3 + uRPF"| Agent["mado-node-agent"]
   Agent <-->|"UDS /run/mado/agent.sock (SO_PEERCRED, 同期バリア)"| Router["mado-router"]
-  Router -->|"Opt-Out 0x1E47 / QUIC 4433 (Pod IP or VIP)"| GW["mado-gateway"]
+  Router -->|"QUIC 4433 / Geneve 6081 (Pod IP or VIP)"| GW["mado-gateway"]
   CtrlW["mado-controller (workload)"] -->|"EgressRouterConfig CRD (Watch)"| Router
   CtrlW -.->|"ClusterProfile (EndpointSlice / Service / CA)"| GApi["Gateway kube-apiserver"]
   CtrlG["mado-controller (gateway)"] -->|"EgressGateway + CA ConfigMap (Watch)"| GW
   CtrlG -.->|"ClusterProfile (optional CA ConfigMap)"| WApi["Workload kube-apiserver"]
 ```
 
-- **Agent ↔ Router**: UDS は `mado-node-agent` 側が listen。Router からの応答は非信頼入力として固定長・厳格タイムアウト・パス/ifindex 指示不可とする（`spec: architecture.md §2` / `operations.md §1`）。
+- **Agent ↔ Router**: gRPC over UDS（`tonic` TLS 無効）を `mado-node-agent` 側が listen。Router からの応答は非信頼入力として 64 KiB 上限・同時実行制限・厳格タイムアウト・パス/ifindex 指示不可とする（`spec: architecture.md §2` / `operations.md §1` / ADR 0005）。
 - **Router ↔ Gateway**: 認証はセッション確立時 1 回のみ（独立 `RootCertStore` ピニング）。1 QUIC 接続 = 1 `CONNECT-IP` ストリーム（2 本目は `409 Conflict`）。Opt-Out は 32B `PtSessionVal` + クラスタ CIDR LPM、Encrypted/GSO はユーザー空間で `allowedClusterCIDRs` 検証を必須とする（`spec: datapath.md §4`）。
 - **K8s ネイティブ設定配信**: 自前 HTTPS 配信サーバはゼロ。`mado-router` は `EgressRouterConfig`（ポリシー・Gateway 宛先・`caBundlePEM` 同梱）を Watch、`mado-gateway` は `EgressGateway` + CA `ConfigMap` を読み取り専用 Watch する（`spec: security-auth.md §3`）。
 - **クラスタ間取得**: `mado-controller` が `ClusterProfile` 経由でリモート `mado-system` の `EndpointSlice`/`Service`（および双方向時の CA `ConfigMap`）のみ最小 RBAC で直接取得し、リモート断時は直近有効キャッシュを維持する（`spec: crds.md §1, §3`）。
@@ -148,4 +148,4 @@ flowchart LR
 2. **`crd-and-controller.md`**（M2.4, M5.1–M5.3）: 5 CRD 型・`ClusterProfile` クライアント構築・CRD CEL / Admission Policy・`rustls` Verifier・`KubernetesPKI`・`EgressRouterConfig` 生成・CA 同期
 3. **`node-agent-and-uds.md`**（M3.1–M3.4）: `netkit L3` 配線・単一共有 uRPF・UDS RPC/同期バリア・`kube-rs` Watch・`seccomp`
 4. **`datapath-and-ebpf.md`**（M4.1–M4.5）: Router/Gateway eBPF マップ・TCX・戻り厳格検証・5-tuple 戻り表（`BPF_NOEXIST` + FIN/RST 能動削除）・Encrypted/`AF_PACKET`・`mado_nat`
-5. **`ha-rekey-and-observability.md`**（M6.1–M7.3）: HRW シャーディング・2-Slot Router 更新・3 ステップ `REKEY_DATA_SID_ACK`・Post-Drain BGP Withdraw・監査・`madoctl trace`
+5. **`ha-rekey-and-observability.md`**（M6.1–M7.3）: HRW シャーディング・2-Slot Router 更新・3 ステップ HTTP/3 `REKEY`・Post-Drain BGP Withdraw・監査・`madoctl trace`

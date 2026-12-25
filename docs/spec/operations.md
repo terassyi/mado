@@ -1,6 +1,6 @@
 # Mado（窓）— 運用・無停止アップグレード・BGP/BFD・監視仕様
 
-> 全体インデックス: [README.md](README.md) ｜ 関連: [datapath.md](datapath.md), [security-auth.md](security-auth.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md)
+> 全体インデックス: [README.md](README.md) ｜ 関連: [datapath.md](datapath.md), [security-auth.md](security-auth.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0007](../development/architecture-decisions/0007-standardize-optout-geneve-and-http3-rekey.md)
 
 ---
 
@@ -43,12 +43,12 @@
 - **Gateway 側の自然な 2-Slot 収容**:
   - Gateway は全フローを 5-tuple 戻り表（`5-tuple -> router_session_id`）で管理しているため、`old_router` と `new_router` が別 `router_session_id` として同時にアクティブになるだけで、既存アイドル／サーバプッシュ TCP は確実に `old_router` へ、新規フローは `new_router` へ返送される（`dual_router_flag` 不要）。
 
-### 3.3 同一 Router Pod 定期ローテーション（3 ステップ `REKEY_DATA_SID_ACK`）
-- **不変条件**: 同一 Router Pod の定期再接続では **`router_session_id` および Router 側 `slot_idx` / `slot_gen` を維持**する（5-tuple 戻り表の書き換えゼロ）。SVID/証明書更新は RFC 9001 §4.4 に従い Make-Before-Break 新規接続を使い、同一証明書有効期間内の `data_sid` 更新は制御ストリーム内インバンド `REKEY_DATA_SID` を用いる。
+### 3.3 同一 Router Pod 定期ローテーション（3 ステップ HTTP/3 `REKEY`・ADR 0007）
+- **不変条件**: 同一 Router Pod の定期再接続では **`router_session_id` および Router 側 `slot_idx` / `slot_gen` を維持**する（5-tuple 戻り表の書き換えゼロ）。SVID/証明書更新は RFC 9001 §4.4 に従い Make-Before-Break 新規接続を使い、同一証明書有効期間内の `data_sid` 更新は **同一 mTLS QUIC 接続上の標準 HTTP/3 `POST` API**（独自 RFC 9297 Capsule 不使用）を用いる。Gateway からの早期更新・ドレイン要求は標準 HTTP/3 `GOAWAY`（RFC 9114 §5.2）のみを用いる。
 - **3 ステップ ACK 駆動切替（0.5 RTT 欠損排除）**:
-  1. Gateway が新 `pt_sessions[data_sid_new]` のみ登録（`router_sessions[router_session_id].active_data_sid` は `data_sid_old` 維持）し、`200 OK` / `REKEY_DATA_SID_OFFER` 返却。
-  2. Router が自側 BPF へ `data_sid_new` 登録（新旧双方許容＋往路切替）し、`REKEY_DATA_SID_ACK` を送信。
-  3. Gateway が `ACK` 受信後に初めて `router_sessions[router_session_id].active_data_sid` を `data_sid_new` へ原子切替し、グレース（10–30s）後に旧接続・`data_sid_old` を削除。
+  1. Router が `POST /mado/v1/plaintext-sessions/rekey` を送信 → Gateway が新 `pt_sessions[data_sid_new]` のみ登録（`router_sessions[router_session_id].active_data_sid` は `data_sid_old` 維持）し、`200 OK` で `data_sid_new` を返却。
+  2. Router が自側 BPF へ `data_sid_new` 登録（新旧双方許容＋往路切替）し、`POST /mado/v1/plaintext-sessions/rekey/commit` を送信。
+  3. Gateway が `commit` 受信後に初めて `router_sessions[router_session_id].active_data_sid` を `data_sid_new` へ原子切替して `200 OK` を返し、グレース（10–30s）後に旧 `pt_sessions[data_sid_old]` を削除。
 - **寿命クランプと Hold-On 境界**:
   - Router 再接続時刻: `min(max_connection_age_jittered, cert_not_after - margin)`。
   - Gateway 強制切断: `session_hard_deadline = min(now + max_session_age, peer_cert_not_after + expiredCertGraceSeconds)`（**`max_session_age >= max(24h, max_connection_age + expiredCertGraceSeconds)`**）。
@@ -84,6 +84,5 @@
   - `mado_gateway_expired_cert_grace_active_sessions > 0`（期限超過 Hold-On 継続セッション検知）
   - `mado_router_return_verification_drops_total > 0`（未要求インバウンド注入／IP 再利用漏洩／LRU 追い出し戻りドロップ検知）
   - `mado_router_upgrade_pin_map_evictions_total > 0`（Router 更新窓中ピンマップ溢れ検知）
-  - `mado_underlay_crypto_guard_status == 0`（アンダーレイ暗号異常検知）
   - `mado_spiffe_workload_api_connected == 0` / `mado_tls_cert_remaining_seconds < 1200` / `mado_controller_remote_sync_errors_total > 0`
   - `mado_gateway_conntrack_entries / max > 0.75` & `mado_gateway_snat_port_allocation_errors_total > 0`

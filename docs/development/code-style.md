@@ -37,7 +37,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
    - すべての `unsafe` ブロックおよび `unsafe fn` には、安全性が不変条件として成立する理由を `// SAFETY:` コメント（または `# Safety` doc セクション）で明記する。
 3. **ABI 型（`ebpf-common`）**
    - `no_std`・外部依存ゼロを維持する。
-   - BPF Map で共有する全構造体は `#[repr(C)]` とし、パディングを明示フィールド（例: `_pad`）で埋め、**コンパイル時サイズアサートと Kani 証明**（例: `size_of::<PtSessionVal>() == 64`）を必ず付ける。
+   - BPF Map で共有する全構造体は `#[repr(C)]` とし、パディングを明示フィールド（例: `padding`）で埋め、**コンパイル時サイズアサートと Kani 証明**（例: `size_of::<PlaintextSessionEntry>() == 32`）を必ず付ける。
    - `zeroize` 対象となる秘密情報や認証鍵をディスク・ログへ流さない。
 
 ---
@@ -46,7 +46,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 
 - **5 バイナリの禁止依存**は [../../AGENTS.md](../../AGENTS.md) §4 を正本とし、`.agents/skills/mado-verify/scripts/check-boundaries.sh` で常時検証する。
 - **`mado-proto`**: 非同期ランタイム（`tokio` 等）・I/O・システムコール依存ゼロの純粋ロジックに保つ（`rstest` / `proptest` / `kani` を最速で回すため）。
-- **マジックナンバー禁止**: プロトコル識別子（`0x1E47`）、サービスポート（`4433`）、Opt-Out 予約帯ベース（`49152`）、タイムアウト階層などの仕様定数は名前付き定数として一元定義し、コメントで対応する仕様ファイル・節（例: `// spec: datapath.md §3.1`）を記す。
+- **マジックナンバー禁止**: Geneve 定数（`0x0800` / `0x86DD` / `0xFF00`）、サービスポート（`4433` / `6081`）、Opt-Out 予約帯ベース（`49152`）、タイムアウト階層などの仕様定数は名前付き定数として一元定義し、コメントで対応する仕様ファイル・節（例: `// spec: datapath.md §3.1`）を記す。
 - **過度な抽象化禁止**: 抽象化・typestate・I/O 境界 Trait の基準は [design-principles.md](design-principles.md) を正本とする。
 
 ---

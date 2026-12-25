@@ -37,4 +37,4 @@ description: >-
 
 5. **運用・HA・無停止更新 (`node-agent/`, `router/`, `gateway/`, `ctl/`)**
    - 正本: [docs/spec/operations.md](../../../docs/spec/operations.md)
-   - チェック: UDS 同期バリア（`mado0` 配線前）、`ifindex` CAS 削除 + `pod_epoch`、2-Slot Router 更新、3 ステップ `REKEY_DATA_SID_ACK`（`router_session_id` 不変）、Post-Drain BGP `/32` Withdraw。
+   - チェック: UDS 同期バリア（`mado0` 配線前）、`ifindex` CAS 削除 + `pod_epoch`、2-Slot Router 更新、3 ステップ HTTP/3 `REKEY`（`router_session_id` 不変・ADR 0007）、Post-Drain BGP `/32` Withdraw。

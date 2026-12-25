@@ -31,13 +31,23 @@ C 言語（Cilium）がマクロ・`#ifdef`・生ポインタ・`int ret` で実
 ### 2.1 プロトコル定数
 
 ```rust
-/// Opt-Out Plaintext header magic (`spec: datapath.md §3.1`, `architecture.md §3`).
-pub const PLAINTEXT_HEADER_MAGIC: u16 = 0x1E47;
-/// Fixed Opt-Out Plaintext header length in bytes (`spec: datapath.md §3.2`).
-pub const PLAINTEXT_HEADER_LENGTH: usize = 16;
-/// Standard tunnel UDP port (`spec: crds.md §1`).
-pub const TUNNEL_UDP_PORT: u16 = 4433;
-/// Opt-Out reserved ephemeral source port base (`spec: datapath.md §3.1`).
+/// Standard Geneve (RFC 8926) header length with 12-byte DataSessionId option TLV (`ADR 0007`).
+pub const GENEVE_HEADER_LENGTH: usize = 20;
+/// Standard Geneve (RFC 8926) base header flags: Version = 0, Option Length = 3 (12 bytes).
+pub const GENEVE_VERSION_AND_OPTION_LENGTH: u8 = 0x03;
+/// IEEE EtherType for IPv4 inside Geneve (`RFC 8926 §3.4`).
+pub const ETHERTYPE_IPV4: u16 = 0x0800;
+/// IEEE EtherType for IPv6 inside Geneve (`RFC 8926 §3.4`).
+pub const ETHERTYPE_IPV6: u16 = 0x86DD;
+/// Geneve Option Class (`RFC 8926 §3.5` experimental range `0xFF00..=0xFFFF`; IANA FCFS registrable).
+pub const GENEVE_OPTION_CLASS_MADO: u16 = 0xFF00;
+/// Geneve Option Type for 64-bit `data_session_id` (Length = 2 -> 8 bytes).
+pub const GENEVE_OPTION_TYPE_DATA_SESSION_ID: u8 = 0x01;
+/// Standard QUIC / HTTP/3 / RFC 9484 tunnel UDP port (`spec: crds.md §1`).
+pub const QUIC_TUNNEL_UDP_PORT: u16 = 4433;
+/// Default Opt-Out Geneve (RFC 8926) UDP port (`spec: crds.md §1`, `ADR 0007`).
+pub const DEFAULT_GENEVE_UDP_PORT: u16 = 6081;
+/// Opt-Out reserved ephemeral source port base (`spec: datapath.md §3.1`, `RFC 8926 §3.3`).
 pub const OPTOUT_SOURCE_PORT_BASE: u16 = 49_152;
 /// Maximum power-of-two RSS entropy port count (`spec: datapath.md §3.1`).
 pub const MAX_RSS_ENTROPY_PORTS: u16 = 16;
@@ -243,7 +253,7 @@ pub enum DropReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PlaintextSessionEntry {
     pub peer_ip: [u8; 16],          // 0..16 (IPv4 zero-padded in bytes 4..16)
-    pub router_session_id: u32,     // 16..20 (invariant across REKEY_DATA_SID_ACK)
+    pub router_session_id: u32,     // 16..20 (invariant across 3-step HTTP/3 rekey)
     pub cluster_id: u32,            // 20..24
     pub base_port_shifted: u16,     // 24..26 (`base_port >> port_shift`)
     pub outer_address_family: u8,   // 26..27 (`AF_INET = 2`, `AF_INET6 = 10`)
@@ -281,7 +291,7 @@ pub struct RouterSlotState {
 ### 3.1 Newtype・Two-Trait マーカ・Typestate
 
 - **Newtype（私的コンストラクタ・フルスペル）**: `PodEpoch`, `PolicyGeneration`, `SlotIndex`, `SlotGeneration`, `DataSessionId`, `RouterSessionId`, `ClusterId`, `InterfaceIndex`, `RssEntropyPorts`（`{1, 2, 4, 8, 16}` 保証）, `OptOutBasePort`（`49152 + slot_index * N` アライメント＆`u16` 非溢れ保証）。
-- **Two-Trait マーカ（tsumiki パターン）**: `Decoder<Source, Destination: DecodableFrom<Source>>` / `Encoder<Source, Encoded: EncodableTo<Source>>` により、許可された型ペアのみ変換可能にする（例: `VerifiedPlaintextSession -> PlaintextSessionEntry`、`[u8; 16] <-> PlaintextHeader`）。
+- **Two-Trait マーカ（tsumiki パターン）**: `Decoder<Source, Destination: DecodableFrom<Source>>` / `Encoder<Source, Encoded: EncodableTo<Source>>` により、許可された型ペアのみ変換可能にする（例: `VerifiedPlaintextSession -> PlaintextSessionEntry`、`[u8; 20] <-> GeneveSessionHeader`）。
 - **Typestate 状態機械（すべて `self` move 消費・`PhantomData<State>` ZST）**:
   - `ClusterCidrSet<Unverified>` → `verify()` → `ClusterCidrSet<Verified>`（空配列・`/0` をコンパイル時／境界で遮断）
   - `ConnectIpSession<Idle>` → `open_stream()` → `ConnectIpSession<Open>` → `close()` → `ConnectIpSession<Closed>`（2 本目は `409 Conflict`）
@@ -306,4 +316,4 @@ pub struct RouterSlotState {
 | `mado-ebpf-common` 全構造体 | `const assert` + **Kani** | `PlaintextSessionEntry == 32B`, `RouterSessionEntry == 32B`, `FlowTupleIpv4 == 16B`, `FlowTupleIpv6 == 40B`, `GatewayReturnFlowEntry == 16B`, `MetricsValue == 16B`, 暗黙パディング 0（`spec: datapath.md §4.1`） |
 | ワイヤ・対称ハッシュ・予約帯ポート | `rstest` + `proptest` + **Kani** | 往復対称性、`u16` 非溢れ、`(base_port & (N-1)) == 0`、任意入力デコード無パニック（`spec: datapath.md §3.1`） |
 | クラスタ CIDR・ポリシーコンパイラ | `rstest` + **Kani** | 空配列・`/0`・上限超過が絶対に `Ok` にならない、Multi-Pool 複数 CIDR 通過（`spec: datapath.md §4.1`, `crds.md §4.1`） |
-| HRW・Typestate・UDS フレーム | `rstest` | `S=4→5` 移動率 ~20%、2 本目 `CONNECT-IP` `409`、UDS 不正長/未知 opcode 拒否（`spec: datapath.md §4.3`, `operations.md §1–3`） |
+| HRW・Typestate・UDS 境界検証 | `rstest` | `S=4→5` 移動率 ~20%、2 本目 `CONNECT-IP` `409`、UDS gRPC 非信頼入力バリデーション拒否（`spec: datapath.md §4.3`, `operations.md §1–3`） |

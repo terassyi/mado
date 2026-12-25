@@ -95,13 +95,13 @@ mado/
   - *証明する不変条件*: Pod IP 再利用時に旧 Pod 向け戻りパケットが新 Pod へ誤配送されない。
 - **M1.2 TLA+②（2-Slot Router 無停止更新）**: `router_state_map[0..1]` × 動的ピンマップ × `DRAINING_NO_NEW_FLOWS` × Gateway 5-tuple 戻り表（`BPF_NOEXIST`）。
   - *証明する不変条件*: 既存アイドル/サーバプッシュ TCP の誤配送 0、旧 Router 経由の非 SYN ポリシー迂回 0、既存フロー所有者上書きハイジャック 0。
-- **M1.3 TLA+③（3 ステップ `REKEY_DATA_SID_ACK`）**: `OFFER` → Router BPF 登録＋`ACK` → Gateway `router_sessions[router_session_id]` 原子切替 → グレース削除。
+- **M1.3 TLA+③（3 ステップ HTTP/3 `REKEY`）**: `POST /rekey` → Router BPF 登録＋`POST /rekey/commit` → Gateway `router_sessions[router_session_id]` 原子切替 → グレース削除。
   - *証明する不変条件*: 切替中の 0.5 RTT 欠損 0、`router_session_id`/`slot_idx`/`slot_gen` 不変、期限切れ証明書での新規接続 0。
 - **M1.4 TLA+④（Gateway ドレイン & Post-Drain BGP `/32` Withdraw）**: `SIGTERM` → `GOAWAY` → `active_flows == 0` → BGP 撤回 + 10s クールダウン & `StaticPartner` 排他。
   - *証明する不変条件*: `active_flows > 0` 中の BGP `/32` 撤回 0、同一 `/32` の同時二重広報 0。
 
 ### M2：純粋プロトコル層 & CRD（`rstest` TDD + Kani・4 ステップ）
-- **M2.1 ワイヤ & ハッシュ（`proto`）**: `0x1E47`・対称 5-tuple ハッシュ・`49152+slot*N` ポート計算。
+- **M2.1 ワイヤ & ハッシュ（`proto`）**: 標準 Geneve（RFC 8926, 20B + `data_session_id` TLV）・対称 5-tuple ハッシュ・`49152+slot*N` ポート計算。
   - *先行検証*: `rstest` + `proptest` + **Kani**（往復対称性・`uint16` 非溢れ・2 の冪アライメント・任意入力パニック 0）。
 - **M2.2 ポリシーコンパイラ & クラスタ CIDR 検証（`proto`）**: `EgressBackend` 上限 vs `EgressRoute` 合成・`POOL_BLACKHOLE` 判定・`allowedClusterCIDRs` 純粋検証（空配列・`/0` 拒否、Multi-Pool 複数 CIDR 許容）。
   - *先行検証*: `rstest` + **Kani**（上限逸脱・空 CIDR・`/0` が絶対に `Ok` にならない）。
@@ -143,18 +143,18 @@ mado/
 ### M6：HA・無停止更新・BGP/BFD・最新 K8s E2E（4 ステップ）
 - **M6.1 HRW シャーディング & On-Demand / DR**: `kube-rs` によるシャード別 Deployment/Service/PDB 自動管理、`OnDemand`、1s/4s Keepalive、Backup 退避、`ControllerCanaryCold`。
   - *先行テスト*: `setup-envtest` + `netns`（シャード全滅自動退避・ライブ増設 ~20% 移動・無言断 4s 検知）。
-- **M6.2 無停止更新 & `REKEY_DATA_SID_ACK`（L3A `netns` 結合）**: 2-Slot Router 更新（動的ピンマップ・`DRAINING_NO_NEW_FLOWS`・Gateway 5-tuple 戻り表）＋ 3 ステップ `REKEY_DATA_SID_ACK`（`router_session_id`/`slot_idx`/`slot_gen` 不変）。
+- **M6.2 無停止更新 & 3 ステップ HTTP/3 `REKEY`（L3A `netns` 結合）**: 2-Slot Router 更新（動的ピンマップ・`DRAINING_NO_NEW_FLOWS`・Gateway 5-tuple 戻り表）＋ 3 ステップ HTTP/3 `REKEY`（`router_session_id`/`slot_idx`/`slot_gen` 不変）。
   - *先行テスト*: M1.2 / M1.3 不変条件を実 `netns` 上のアイドル/サーバプッシュ TCP（**0 切断**）＋偽造非 SYN 遮断で検証。
 - **M6.3 L3B-1 シングルクラスタ E2E（最新 K8s `kind` 1 クラスタ + FRR）**: 同一クラスタ内 Workload/Gateway ノード構成での全経路疎通・Post-Drain BGP `/32` Withdraw・BFD `300ms×3`・3 層 Zero-Drop 更新・`mado-controller` 停止耐性。
   - *先行テスト*: 長寿命 TCP 維持下での 3 層更新・FRR BGP Withdraw 順序・Controller 停止中新規 Pod 疎通の自動 E2E。
 - **M6.4 L3B-2 マルチクラスタ E2E（最新 K8s `kind` 2 クラスタ + `ClusterProfile` + FRR）**: Workload ↔ Gateway クラスタ間の実 `ClusterProfile` 直接取得（Pod IP 直接＋LoadBalancer VIP 双方）・片方向/双方向 CA 同期・HRW シャード障害退避。
   - *先行テスト*: 2 クラスタ間 Dual-Stack 疎通・CA ローテ・シャード障害退避の自動 E2E。
 
-### M7：監査・`underlayCryptoGuard`・`madoctl`・v0.1.0 リリース（3 ステップ）
+### M7：監査・例外 `MutatingAdmissionPolicy`・`madoctl`・v0.1.0 リリース（3 ステップ）
 - **M7.1 高 CPS / 規制監査ログ**: `CtNetlinkDestroy`（OTLP/Syslog バッチ）＆ `EgressRingBuf`（`NEW`+`DESTROY`＋`FailClosed`）＋ Pod-IP リース SIEM 相関。
   - *先行テスト*: `rstest` + `netns`（短命 Pod 決定的相関・バッファ満杯時 `FailClosed` 遮断・欠損メトリクス発火）。
-- **M7.2 `underlayCryptoGuard` & 例外 `MutatingAdmissionPolicy`**: `mado-node-agent` ホスト netlink 監視→UDS 通知（既定 `AlertOnly`）、直接抜去環境向け `MutatingAdmissionPolicy`（K8s 1.36 GA）による `initContainer` 注入。
-  - *先行テスト*: `rstest` + `setup-envtest`（3 回連続失敗発火・クールダウン・`MutatingAdmissionPolicy` 除外 NS 保護）。
+- **M7.2 例外 `MutatingAdmissionPolicy`（1st-Packet Fail-Close 補完）**: 直接抜去経路が残る例外環境向け `MutatingAdmissionPolicy`（K8s 1.36 GA）による超軽量 `initContainer` 注入。
+  - *先行テスト*: `rstest` + `setup-envtest`（対象 NS 注入・`kube-system` / `mado-system` 除外 NS 保護・`failurePolicy: Fail` 検証）。
 - **M7.3 `madoctl trace` & 可観測性 → `v0.1.0`**: 1 コマンド経路診断 CLI、全 `mado_*` Prometheus メトリクス・アラート・運用ドキュメント整備。
   - *先行テスト*: `rstest` + `kind` E2E（全ドロップ理由の 1 コマンド特定・必須アラートメトリクス出力確認）。
 

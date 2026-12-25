@@ -15,3 +15,5 @@
 | [router-gateway-maps.md](router-gateway-maps.md) | Router & Gateway データ構造・BPF マップ詳細設計（全 `#[repr(C)]` 定義・フラグ・ライフサイクル・メモリ試算） | Draft |
 | [data-handoff.md](data-handoff.md) | データ受け渡しデザイン（Control Plane / Data Plane / Kernel↔Userspace 境界・セッション確立・REKEY 順序） | Draft |
 | [crd-and-controller.md](crd-and-controller.md) | CRD・認証（`mado-tls`）・`mado-controller` デザイン（独立 `RootCertStore` ピニング・`KubernetesPKI`・`ClusterProfile` Reconciler） | Draft |
+| [node-agent-and-uds.md](node-agent-and-uds.md) | `mado-node-agent` & gRPC over UDS 同期バリア デザイン（Typestate 配線・ABA 防止・2-Slot・`.proto`・`seccomp`） | Draft |
+| [ha-rekey-and-observability.md](ha-rekey-and-observability.md) | HA・無停止更新・3 ステップ HTTP/3 `REKEY`・Post-Drain BGP Withdraw・監査・`madoctl trace` デザイン | Draft |

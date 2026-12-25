@@ -80,7 +80,7 @@ pub struct RouterRuntimeConfig {
     pub draining_flag: u32,                 // 4..8
     /// Default per-pod flow creation quota (`newFlowsPerSecPerPod`, default 200).
     pub default_rate_limit_per_second: u32, // 8..12
-    /// Runtime feature bitmask (e.g., opt-out enabled, underlay guard status).
+    /// Runtime feature bitmask (explicit transport mode flags).
     pub flags: u32,                         // 12..16
 } // size = 16 B, align = 4
 
@@ -187,7 +187,7 @@ pub struct DropNotification {
 | `RT_FLOW_TABLE_V4` | `LruHashMap<FlowTupleIpv4, RouterFlowEntry>` | `FlowTupleIpv4` (16B) → `RouterFlowEntry` (16B) | `32,768`（最大 `131,072`） | — | eBPF 往路登録・復路検証 / ユーザー空間 5s 占有率監視 | ~3.5 MiB（最大 ~14 MiB） |
 | `RT_FLOW_TABLE_V6` | `LruHashMap<FlowTupleIpv6, RouterFlowEntry>` | `FlowTupleIpv6` (40B) → `RouterFlowEntry` (16B) | `32,768`（最大 `131,072`） | — | 同上（IPv6 用） | ~4.5 MiB（最大 ~18 MiB） |
 | `POD_RATE_QUOTA_MAP` | `HashMap<u32, RateQuotaBucket>` | `u32 (pod_key)` → `RateQuotaBucket` (16B) | `4,096` | `BPF_F_NO_PREALLOC` | eBPF 新規フロー時に 1 秒エポック更新 / ユーザー空間が 5s 監視で `throttled_flag` 制御 | ~350 KiB |
-| `GATEWAY_SLOTS_MAP` | `Array<GatewaySlotTarget>` | `u32 (slot_index)` → `GatewaySlotTarget` (48B) | `256` | `BPF_F_RDONLY_PROG` | QUIC 確立・`REKEY_DATA_SID_ACK`・死活検知時に更新 / eBPF 読取専用 | ~16 KiB |
+| `GATEWAY_SLOTS_MAP` | `Array<GatewaySlotTarget>` | `u32 (slot_index)` → `GatewaySlotTarget` (48B) | `256` | `BPF_F_RDONLY_PROG` | QUIC 確立・3 ステップ HTTP/3 `REKEY`・死活検知時に更新 / eBPF 読取専用 | ~16 KiB |
 | `ROUTER_METRICS` | `PerCpuHashMap<MetricsKey, MetricsValue>` | `MetricsKey` (4B) → `MetricsValue` (16B) | `256` | — | eBPF 出口 1 箇所で加算 / ユーザー空間で全コア合算して Prometheus 出力 | ~64 KiB（16 コア） |
 | `ROUTER_DROP_EVENTS` | `RingBuf` | `DropNotification` (48B) | `256 KiB` | — | eBPF ドロップ時書込 / ユーザー空間・`madoctl trace` 消費 | 256 KiB |
 
@@ -227,7 +227,7 @@ pub struct PlaintextSessionEntry {
 } // size = 32 B, align = 4
 
 /// Return-path indirection entry (`router_sessions[router_session_id]`) — strictly 32 bytes.
-/// Updated atomically on `REKEY_DATA_SID_ACK` without rewriting 5-tuple return tables.
+/// Updated atomically on 3-step HTTP/3 rekey commit without rewriting 5-tuple return tables.
 #[repr(C)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RouterSessionEntry {
@@ -313,4 +313,4 @@ pub struct AuditFlowEvent {
 2. **書込権限分離**: ユーザー空間のみが更新する 10 マップ（`ROUTER_RUNTIME_CONFIG`, `POD_POLICY_MAP_*`, `ROUTE_POLICY_LPM_*`, `GATEWAY_SLOTS_MAP`, `PT_SESSIONS`, `ROUTER_SESSIONS`, `CLUSTER_CIDRS_LPM_*`）すべてに `BPF_F_RDONLY_PROG` を付与する。
 3. **所有者上書き防止**: `GW_RETURN_FLOWS_*` の新規挿入は必ず `BPF_NOEXIST` を用い、他セッションによる上書き試行は `DropReason::ReturnFlowHijack` で即ドロップする。
 4. **確立済み書込ゼロ**: `GW_RETURN_FLOWS_*` の往路で既存エントリの `router_session_id` が一致した場合は `update_elem` を呼ばない。
-5. **`REKEY` 非破壊**: `REKEY_DATA_SID_ACK` 時は `PT_SESSIONS` への新エントリ追加と `ROUTER_SESSIONS[router_session_id].active_data_session_id` の 1 箇所更新のみ行い、`GW_RETURN_FLOWS_*` は一切触らない。
+5. **`REKEY` 非破壊**: 3 ステップ HTTP/3 `REKEY` 時は `PT_SESSIONS` への新エントリ追加と `ROUTER_SESSIONS[router_session_id].active_data_session_id` の 1 箇所更新のみ行い、`GW_RETURN_FLOWS_*` は一切触らない。

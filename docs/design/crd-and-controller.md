@@ -17,7 +17,7 @@
 | `EgressBackend` | `mado.terassyi.net/v1alpha1` | Cluster | 運用者 → `mado-controller (workload)` |
 | `EgressRoute` | `mado.terassyi.net/v1alpha1` | Namespaced | アプリ開発者 → `mado-controller (workload)` |
 | `EgressRouterConfig` | `mado.terassyi.net/v1alpha1` | Namespaced (`mado-system`) | `mado-controller (workload)` → `mado-router` (RO Watch) |
-| `ClusterProfile`（外部参照） | `multicluster.x-k8s.io/v1alpha1` | Namespaced | Cluster Manager / 運用者 → `mado-controller` |
+| `ClusterProfile`（外部 Alpha 参照） | `multicluster.x-k8s.io/v1alpha1` | Namespaced | Cluster Manager / 運用者 → `mado-controller`（`ClusterClientFactory` Trait でスキーマ変動を隔離） |
 
 ### 1.2 Typestate バリデーション境界（CRD CEL / Admission Policy + Reconciler 二重防御）
 
@@ -45,7 +45,7 @@ impl<Spec: ValidateSpec> CheckedSpec<Spec, Unvalidated> {
   4. `ReturnFlowTableSmallerThanConntrack`（`returnFlowTable.tcpMaxEntries < nat.conntrack.maxEntries`）— CRD CEL
   5. `UnsafeEndpointUrl`（非 `https://`・リンクローカル/メタデータ SSRF・TLS 信頼ピン欠落）— CRD CEL（`url()` / `ip()` / `cidr()`）＋ 実行時解決 IP 検証
   6. `SingletonViolation`（`EgressNodeConfig` の `metadata.name == 'default'` 強制） / `InvalidStaticPartnerUpdateStrategy` — `ValidatingAdmissionPolicy` / CRD CEL
-  7. Opt-In `MutatingAdmissionPolicy`（直接抜去環境向け `initContainer` 注入、`kube-system` / `mado-system` 除外、`failurePolicy: Fail`）
+  7. Opt-In `MutatingAdmissionPolicy`（直接抜去環境向け `initContainer` 注入、`kube-system` / `mado-system` 除外、`failurePolicy: Fail`；既存 `initContainers` を持つ Pod への `ApplyConfiguration` マージ順序を `M7.2` `setup-envtest` で検証）
 
 ---
 
