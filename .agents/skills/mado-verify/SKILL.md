@@ -9,14 +9,14 @@ description: >-
 
 ## 1. 依存境界チェック（常時実行可能）
 
-5 バイナリの禁止依存違反がないかを検証する：
+5 バイナリの禁止依存違反（直接依存＋**`cargo tree` による間接・推移的依存**）がないかを検証する：
 
 ```bash
 bash .agents/skills/mado-verify/scripts/check-boundaries.sh
 ```
 
 - ワークスペースの `Cargo.toml` が未作成の段階ではスキップして終了コード 0 を返す。
-- 禁止依存が見つかると非 0 で終了し、違反箇所を表示する。
+- 禁止依存が見つかると `cargo tree -i` で依存経路を表示し、非 0 で終了する。
 
 ## 2. Cargo / 形式検証チェック（Workspace 作成後）
 

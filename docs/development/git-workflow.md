@@ -4,11 +4,16 @@
 
 ---
 
-## 1. ブランチ & マージ戦略
+## 1. ブランチ & スタックド PR 戦略
 
-- **短命 feature branch + PR（Squash merge）** を基本とする。
-- 原則 **1 ロードマップステップ（例: `M0.4`, `M2.1`）＝ 1 PR** とし、レビュー可能な小さい粒度で保つ。
-- ブランチ名は英語・ケバブケースで種別を示す（例: `feat/m0-4-ebpf-common-abi`, `docs/development-guides`, `fix/pt-session-v6-flag`）。
+- **スタックド PR**（短命 feature branch + PR、下位から順に **Squash merge**）を基本とする。
+- 原則 **1 ロードマップステップ（例: `M0.4`, `M2.1`）＝ 1 PR** とし、依存する次ステップは前ステップのブランチから分岐して積み上げる。
+- **運用ツール**: 標準 `git`（`git rebase --update-refs` / `git rebase --onto`）＋ `gh` CLI を基本とし、外部スタック管理ツールは必須にしない。
+- **スタック更新手順**:
+  1. 下位 PR にレビュー修正が入ったら、上位ブランチを `git rebase --update-refs` 等で更新する。
+  2. 下位 PR を `main` へ **Squash merge** したら、直上ブランチを `git rebase --onto origin/main <old-base> <branch>` で `main` へ付け替え、`gh pr edit --base main` で PR の base を更新する。
+  3. 依存するステップは本数上限なく積んでよい。ただし下位の型定義／外部仕様を変更すると上位スタック全体へリベース負荷が波及するため、ゲート A で型体を固めてから次を積む。
+- **ブランチ名**: 英語・ケバブケースで種別を示す（例: `feat/m0-4-ebpf-common-abi`, `docs/development-guides`, `fix/pt-session-v6-flag`）。
 
 ---
 
@@ -30,8 +35,9 @@
 
 1. **What & Why**: 何を変更したか、どのロードマップステップ／仕様（例: `docs/spec/datapath.md §4.1`）に対応するか。
 2. **Public Types & Signatures**: 追加・変更した主要型、typestate、Trait、エラー enum、関数シグネチャの要点。
-3. **Verification**: 実行したテスト・形式検証・`clippy`・依存境界チェックの結果。
-4. **Scope / Non-Goals**: 意図的に今回見送った項目（ある場合）。
+3. **Stack**: スタックド PR の場合、ベースブランチと依存順（例: `main <- #12 <- **#13** <- #14`）。
+4. **Verification**: 実行したテスト・形式検証・`clippy`・依存境界チェックの結果。
+5. **Scope / Non-Goals**: 意図的に今回見送った項目（ある場合）。
 
 ---
 

@@ -1,0 +1,20 @@
+{
+  "permissions": {
+    "ask": [
+      "Bash(git push*)"
+    ]
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash -c 'case \"$CLAUDE_TOOL_INPUT\" in *Cargo.toml*) bash \"$CLAUDE_PROJECT_DIR/.agents/skills/mado-verify/scripts/check-boundaries.sh\" ;; esac'"
+          }
+        ]
+      }
+    ]
+  }
+}
