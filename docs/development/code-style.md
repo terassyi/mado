@@ -91,6 +91,10 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 ## 7. 命名・コメント・言語方針
 
 - **コード内はすべて英語**: 識別子（型・関数・変数・ファイル名）、doc comment、インラインコメント、エラーメッセージ、ログメッセージ、テスト名は **英語** で統一する。
+- **Rust コードでは名前を省略しない（フルスペル原則）**:
+  - 型名・フィールド名・関数名・変数名・モジュール名で、`Pt` / `Val` / `Idx` / `Gen` / `Cfg` / `Hdr` / `Sid` / `Af` / `Gw` / `Rt` / `Ext` / `Src` / `Dst` / `Len` / `Proto` などの独自・中途半端な省略をしない。
+  - 読んで一目で意味が通るフルスペルを使う（例: `PlaintextSessionEntry`, `data_session_id`, `slot_index`, `slot_generation`, `policy_generation`, `outer_address_family`, `source_ip`, `destination_ip`, `external_ip`, `gateway_return_flow`, `header_length`, `protocol`）。
+  - 例外は広く確立されたプロトコル・規格・業界標準の頭字語のみとする（例: `Ip`, `Ipv4`, `Ipv6`, `Tcp`, `Udp`, `Icmp`, `Tls`, `Quic`, `Cidr`, `Crd`, `Bgp`, `Bfd`, `Ebpf`, `Uds`, `Mtu`, `Mss`, `Rss`, `Nat`, `Urpf`, `Hrw`, `Id`, `Api`, `Dns`, `Ca`, `Pem`, `Csr`, `Lpm`）。
 - **doc comment 規約**:
   - モジュール先頭に `//!` で目的と正本仕様／RFC 参照を記載する。
   - 公開関数・メソッドで `Result` を返す場合は `# Errors` セクションを書き、可能な限り runnable な `# Examples` doctest を添える。

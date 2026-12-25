@@ -10,3 +10,7 @@
 | ドキュメント | 対象領域 | 状態 |
 |---|---|---|
 | [overview.md](overview.md) | 全体デザイン（クレート層構造・依存グラフ・共通型/Trait/エラー設計・バイナリ配線） | Draft |
+| [abi-and-proto.md](abi-and-proto.md) | Layer 0 デザイン（`mado-ebpf-common` 32B ABI & `mado-proto` 純粋コア・Cilium 抽象化の Rust 型システム化） | Draft |
+| [datapath-and-ebpf.md](datapath-and-ebpf.md) | データパス & eBPF デザイン（全 BPF マップ概要・`IpFamily`/`PacketView`/`Result` パイプライン） | Draft |
+| [router-gateway-maps.md](router-gateway-maps.md) | Router & Gateway データ構造・BPF マップ詳細設計（全 `#[repr(C)]` 定義・フラグ・ライフサイクル・メモリ試算） | Draft |
+| [data-handoff.md](data-handoff.md) | データ受け渡しデザイン（Control Plane / Data Plane / Kernel↔Userspace 境界・セッション確立・REKEY 順序） | Draft |

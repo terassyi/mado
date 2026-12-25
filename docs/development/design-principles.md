@@ -13,7 +13,7 @@ Mado の設計は **関数型プログラミング・型安全・コンパイル
    - 検証・認可判定・状態遷移・ハッシュ計算・パケット解釈・ポリシー評価は、**副作用ゼロの純粋関数**として記述する（特に `mado-proto` は非同期・I/O・システムコール依存ゼロ）。
    - 副作用（ネットワーク I/O、時計、CSPRNG、netlink、BPF syscall、K8s API、ファイル）は薄い外側（Shell）に押し出し、境界 Trait の背後に隔離する。
 2. **Parse, Don't Validate**
-   - 生の整数・文字列・バイト列（`u32`, `String`, `&[u8]`）のままロジック内部を持ち回らない。意味の異なる値は **newtype / enum** で区別する（例: `PodEpoch`, `PolicyGen`, `SlotIdx`, `DataSid`, `IfIndex`）。
+   - 生の整数・文字列・バイト列（`u32`, `String`, `&[u8]`）のままロジック内部を持ち回らない。意味の異なる値は **newtype / enum** で区別し、名前は省略せずフルスペルで書く（例: `PodEpoch`, `PolicyGeneration`, `SlotIndex`, `DataSessionId`, `InterfaceIndex`）。
    - 境界で 1 回だけパース・検証し、内部の純粋関数は **検証済み型** だけを受け取る。同じバリデーションを複数箇所に散らさない。
 3. **Make Illegal States Unrepresentable**
    - 「あり得ない状態」は `bool` の組み合わせや暗黙の規約で表現しない。`enum` と `struct` の構造自体で不正状態を表現不能にする。

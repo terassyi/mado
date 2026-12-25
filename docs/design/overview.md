@@ -85,11 +85,11 @@ flowchart TD
 
 | パターン | 目的 | Mado での代表適用箇所 |
 |---|---|---|
-| **Newtype** | 意味の異なる整数・文字列の混同をコンパイル時に防止 | `PodEpoch`, `PolicyGen`, `SlotIdx`, `SlotGen`, `DataSid`, `RouterSessionId`, `ClusterId`, `IfIndex`, `ClusterName`, `NodeName` |
-| **Typestate（`PhantomData<S>`）** | 状態遷移・検証・ハンドシェイクの順序違反をコンパイル時に排除 | `ClusterCidrSet<Unverified \| Verified>`, `ConnectIpStream<Idle \| Open \| Closed>`, `RekeyState<...>`, `DrainState<...>` |
+| **Newtype** | 意味の異なる整数・文字列の混同をコンパイル時に防止（フルスペル命名） | `PodEpoch`, `PolicyGeneration`, `SlotIndex`, `SlotGeneration`, `DataSessionId`, `RouterSessionId`, `ClusterId`, `InterfaceIndex`, `ClusterName`, `NodeName` |
+| **Typestate（`PhantomData<S>`）** | 状態遷移・検証・ハンドシェイクの順序違反をコンパイル時に排除 | `ClusterCidrSet<Unverified \| Verified>`, `ConnectIpSession<Idle \| Open \| Closed>`, `RekeyTransaction<...>`, `DrainLifecycle<...>` |
 | **Two-Trait Marker（tsumiki パターン）** | 許可された型ペアのみ変換・エンコード/デコードを許可 | ワイヤ／UDS／BPF ABI 変換層（`Decoder`/`DecodableFrom`・`Encoder`/`EncodableTo` 相当） |
 | **関連定数付き Trait** | 文字列キーではなく型パラメータで安全に取得 | CRD / 診断レコード / 拡張要素の型安全アクセス |
-| **Mockable 境界 Trait** | テスト差し替え性＋副作用の明示分離（静的ディスパッチ既定、必要時のみ `Arc<dyn Trait>`） | `Clock`, `Rng`, `IdentityProvider`, `GatewayEndpointResolver`, `TrustBundleSource`, `NetlinkPort`, `BpfMapPort`, `UdsClient`, `AuditSink`, `K8sApiPort` |
+| **Mockable 境界 Trait** | テスト差し替え性＋副作用の明示分離（静的ディスパッチ既定、必要時のみ `Arc<dyn Trait>`） | `Clock`, `RandomGenerator`, `IdentityProvider`, `GatewayEndpointResolver`, `TrustBundleSource`, `NetlinkPort`, `BpfMapPort`, `UdsClient`, `AuditSink`, `KubernetesApiPort` |
 | **1:1 `thiserror` enum + コンテキスト enum** | 発生源・原因を潰さず、HTTP ステータス／メトリクスへ正確に変換 | 全ライブラリクレートで `pub type Result<T> = std::result::Result<T, Error>;` と `Error` enum を統一 |
 
 ### 2.3 手書き Fake の隔離方針

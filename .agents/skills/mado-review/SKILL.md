@@ -27,6 +27,7 @@ description: >-
    - 純粋ロジック（副作用ゼロ）と副作用境界（Mockable Trait）がシグネチャだけで区別できるか。
    - 境界 Trait は静的ディスパッチ既定で、動的差し替えが必要な箇所のみ `Arc<dyn Trait>` になっているか。
    - エラー型は発生源・原因ごと **1 対 1 の細かい `thiserror` enum** とコンテキスト enum になっているか（文字列・汎用エラーで潰していないか）。
+   - Rust 識別子（型・フィールド・関数・変数・モジュール）で不要な省略をしておらず、フルスペル原則（[code-style.md §7](../../../docs/development/code-style.md)）を守っているか。
    - `pub` 可視性が最小限（`pub(crate)` 基本）で、`pub type Result<T> = std::result::Result<T, Error>;` が揃っているか。
 
 3. **コンパイル時ガードレール**

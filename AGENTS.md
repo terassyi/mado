@@ -29,7 +29,7 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 - **実装スタック**: Pure Rust（`aya` / `aya-ebpf`、`kube-rs`、`quinn` / `h3` / `rustls` with `aws-lc-rs` / `aws-lc-fips`）
 - **ビルド高速化**: `mold` リンカ、`sccache`、`cargo-nextest`、`cargo-chef`（Docker）
 - **クリーンルーム**: PoC コードは参照しない。`docs/spec/` のみを正本とする。
-- **言語方針**: コード中（識別子・コメント・doc comment・ログ/エラーメッセージ・テスト名）および GitHub 上のテキスト（コミットメッセージ・PR・Issue・レビュー）は **英語** で書く。
+- **言語方針**: コード中（識別子・コメント・doc comment・ログ/エラーメッセージ・テスト名）および GitHub 上のテキスト（コミットメッセージ・PR・Issue・レビュー）は **英語** で書く。Rust コードの識別子は省略せずフルスペルを使う（[docs/development/code-style.md](docs/development/code-style.md) §7）。
 - **v0.1.0 スコープ外**: 実機 NIC / 実 ToR ハードウェアテスト、`SpiffeWorkloadAPI` 実体実装 & SPIRE E2E（v0.1.0 では CRD スキーマ・`IdentityProvider` Trait・独立 `RootCertStore` ピニングの互換境界のみ用意し、実装は v0.2+）。
 
 ## 3. 設計の核心原則（5 箇条）
