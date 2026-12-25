@@ -8,3 +8,11 @@ Mado の重要な設計判断（仕様の具体化、技術選定、トレード
 - **運用方針**:
   - 既存の ADR は原則書き換えず、方針が変わった場合は新しい ADR を追加して旧 ADR のステータスを `Superseded by NNNN` に更新する。
   - 進捗ログではなく「なぜその設計を選んだか」だけを残す（進捗正本は Git 履歴・PR・[../roadmap.md](../roadmap.md)）。
+
+## ADR 一覧
+
+| # | タイトル | Status |
+|---|---|---|
+| [0001](0001-cluster-scoped-podcidr-and-5tuple-return-table.md) | クラスタ単位 PodCIDR 検証 & 5-tuple 戻り表への転換 | Accepted |
+| [0002](0002-clusterprofile-direct-discovery.md) | クラスタ間ディスカバリを `ClusterProfile` 直接 K8s API 取得へ移行 | Accepted |
+| [0003](0003-k8s-native-config-distribution.md) | K8s ネイティブ設定配信（`EgressRouterConfig` + `EgressGateway`/CA `ConfigMap` Watch）への統一 | Accepted |

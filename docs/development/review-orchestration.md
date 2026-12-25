@@ -14,7 +14,7 @@ Mado では、実装者（親エージェント）の自己正当化・見落と
 |---|---|---|---|
 | 1 | **Spec Compliance Reviewer**（仕様検証） | `docs/spec/*.md` の必須不変条件、5 バイナリ依存境界／権限分離、v0.1.0 スコープ外混入、Fail-Close 原則、仕様外の独断変更の有無 | `docs/spec/*.md`, `AGENTS.md` §3–4 |
 | 2 | **External API & Types Reviewer**（外部仕様・型設計） | 型体（newtype / enum / typestate 徹底）、関数の外部仕様（引数・戻り値・純粋/副作用分離）、Mockable Trait 境界（静的ディスパッチ既定 / 必要時のみ `Arc<dyn Trait>`）、コンパイル時ガードレール（Two-Trait マーカー・私的コンストラクタ）、1:1 の細かい `thiserror` enum、最小可視性（`pub(crate)` 基本） | `docs/development/design-principles.md`, `docs/development/code-style.md` |
-| 3 | **Technical Soundness Reviewer**（技術的妥当性） | Linux >= 6.7 / `netkit L3` / `TCX` / `aya-ebpf` ベリファイア制約・64B アライメント・メモリ予算、`unsafe` と `// SAFETY:` の妥当性、`tokio` 構造化並行性・キャンセル安全性・デッドロック、セキュリティ／暗号上の欠陥、パニック経路、否定条件テストの抜け | `docs/spec/datapath.md`, `docs/spec/security-auth.md`, `docs/development/testing.md` |
+| 3 | **Technical Soundness Reviewer**（技術的妥当性） | Linux >= 6.7 / `netkit L3` / `TCX` / `aya-ebpf` ベリファイア制約・32B アライメント・5-tuple 戻り表（`BPF_NOEXIST`/FIN・RST 削除）・メモリ予算、`unsafe` と `// SAFETY:` の妥当性、`tokio` 構造化並行性・キャンセル安全性・デッドロック、セキュリティ／暗号上の欠陥、パニック経路、否定条件テストの抜け | `docs/spec/datapath.md`, `docs/spec/security-auth.md`, `docs/development/testing.md` |
 
 フォーマット・細かな命名の好みなど、上記 3 観点に属さない指摘は原則扱わない（`rustfmt` / `clippy` に任せる）。
 

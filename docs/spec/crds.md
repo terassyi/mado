@@ -1,12 +1,15 @@
 # Mado（窓）— CRD & Admission Webhook 仕様（`mado.terassyi.net/v1alpha1`）
 
-> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md)
+> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md)
 
-API Group: **`mado.terassyi.net/v1alpha1`**
+API Group: **`mado.terassyi.net/v1alpha1`**（5 CRD：`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）
+外部参照標準 API: SIG-Multicluster **`ClusterProfile`**（`multicluster.x-k8s.io/v1alpha1`）
 
 ---
 
 ## 1. `EgressGateway`（Gateway クラスタ・Namespace-scoped）
+
+`mado-gateway` が直接 Watch（読み取り専用最小 RBAC）する正本 CRD。
 
 ```yaml
 apiVersion: mado.terassyi.net/v1alpha1
@@ -22,10 +25,9 @@ spec:
   podDisruptionBudget:
     maxUnavailable: 1
   service:
+    type: ClusterIP                    # ClusterIP (Pod IP 直接到達) | LoadBalancer (VIP 公開)
     port: 4433
     ipFamilyPolicy: PreferDualStack
-    export:
-      enabled: true                    # シャード別 Service + ServiceExport 自動管理
   egressInterface: net1                # Multus 外部 VLAN 直結 (または専用 NIC)
   nat:
     mode: StaticPool                   # StaticPool (ToR BGP 委譲) | Masquerade
@@ -47,6 +49,9 @@ spec:
       tcpTimeWaitTimeout: 30s
       udpStreamTimeout: 30s
       notrackTunnelPort: true          # raw notrack で UDP/4433 の conntrack 消費 0
+  returnFlowTable:                     # conntrack の 1.5〜2 倍を推奨 (Webhook で >= conntrack.maxEntries を検証)
+    tcpMaxEntries: 2097152
+    udpMaxEntries: 524288
   drain:
     timeoutSeconds: 60                 # terminationGracePeriodSeconds = timeout + bgpCooldown + 30s
     keepReadiness200DuringDrain: true  # SIGTERM 中も /readyz=200 OK 維持 (Cilium bpf_sock_destroy 防止)
@@ -56,7 +61,7 @@ spec:
     sink: OtlpBatch                    # OtlpBatch | SyslogBatch (stdout JSON 禁止)
     onBufferFull: DropAndAlert         # DropAndAlert | FailClosed (Webhook で CtNetlinkDestroy + FailClosed は拒否)
   tls:
-    fipsMode: false                    # true 時: aws-lc-fips + TLS 1.3 AES-GCM + Proof ES256 強制
+    fipsMode: false                    # true 時: aws-lc-fips + TLS 1.3 AES-GCM 強制
     minClientCertTTLMinutes: 5         # 回転嵐 DoS 防止下限 (1h 標準 SPIRE SVID 受容)
     maxClientCertTTLHours: 168         # 非 CRL PKI の長期鍵リスク制限 (SPIFFE 時は推奨 <= 24h)
     expiredCertGraceSeconds: 0         # 既存確立済みセッション延命専用 (新規ハンドシェイク絶対禁止!); 規制環境は 0 推奨, 最大 14400s
@@ -64,57 +69,42 @@ spec:
     identity:                          # 単一プロバイダ指定 (Phase 3 切替は Phase 1 acceptedServerVerifiers[] により単一ローリング置換)
       provider: KubernetesPKI          # 既定: KubernetesPKI | Opt-In: SpiffeWorkloadAPI (v0.2+)
       kubernetesPKI:
-        serverCertSecretRef: { name: gw-internet-tls }
+        serverCertSecretRef: { name: gw-internet-tls } # Pod へ読み取り専用ボリュームマウント (Secret RBAC ゼロ)
       # spiffeWorkloadAPI:
       #   socketPath: /run/spire/sockets/agent.sock
       #   svidHint: mado-gateway
       #   useFederatedBundles: true
-    clientTrustBundles:                # Gateway mado-controller が署名付き HTTPS スナップショットで無再起動配信
+    clientTrustBundles:                # CA 証明書 (data["ca.crt"]) 専用。片方向ローカル ConfigMap / 双方向 ClusterProfile 両対応
       - name: workload-a-pki
         caConfigMapRef: { name: bundle-workload-a }
-      - name: workload-b-spiffe-bundle # GW 非 SPIFFE 時の自動同期 (TLS 信頼ピン必須)
+      - name: workload-b-pki
+        clusterProfileRef:
+          name: workload-b
+          namespace: mado-system
+          remoteConfigMap: { name: mado-node-ca, namespace: mado-system }
+      - name: workload-c-spiffe-bundle # GW 非 SPIFFE 時の自動同期 (v0.2+, TLS 信頼ピン必須)
         spiffeBundleEndpoint:
-          url: "https://spire-bundle.workload-b.corp/bundle"
-          caConfigMapRef: { name: spire-bundle-endpoint-ca-workload-b }
+          url: "https://spire-bundle.workload-c.corp/bundle"
+          caConfigMapRef: { name: spire-bundle-endpoint-ca-workload-c }
   allowedClients:                      # クラスタ単位 (clusterName) で定義! 移行窓中は authMethods[] に並存可
-    - clusterName: workload-a          # (cluster_name, node_name) を dual_router_flag 相関キーに使用
-      allowedClusterCIDRs: ["10.241.0.0/16", "fd00:241::/48"]
-      minIPv4PrefixLen: 24
-      minIPv6PrefixLen: 64
+    - clusterName: workload-a
+      # Cilium Multi-Pool IPAM の複数プール CIDR も任意本数登録可 (空配列・/0 禁止)
+      allowedClusterCIDRs: ["10.241.0.0/16", "10.245.0.0/16", "fd00:241::/48"]
       allowPlaintextOptOut: true       # 既定 false (Fail-Safe)
       maxConntrackPerCluster: 262144   # ctnetlink 非同期計上またはロックレスレート制限 (ct count スピンロック禁止)
-      nodeCIDRVerification:
-        mode: SignedProofToken         # 既定推奨: SignedProofToken | 任意: X509RFC3779 (critical: false)
-        maxProofTTLHours: 72
-        cidrProofTrust:
-          jwksEndpoint:
-            url: "https://mado-controller-workload-a.mado-system.svc.clusterset.local:8443/.well-known/jwks.json"
-            caConfigMapRef: { name: bundle-workload-a }
-            expectedServerDNSName: "mado-controller-workload-a.mado-system.svc.clusterset.local"
-          # jwksConfigMapRef: { name: cidr-proof-jwks-workload-a }
       authMethods:                     # 各エントリは独立 RootCertStore で厳格ピニング (フラット統合厳禁)
         - authMode: KubernetesPKI
           trustBundleRef: workload-a-pki
           allowedDNSSANPatterns: ["*.nodes.workload-a.corp"]  # 単一 DNS SAN + RFC 6125 単一ラベルのみ (CN 禁止)
-    - clusterName: workload-b          # 例: SPIFFE Opt-In 済みクラスタ (v0.2+)
+    - clusterName: workload-c          # 例: SPIFFE Opt-In 済みクラスタ (v0.2+)
       allowedClusterCIDRs: ["10.242.0.0/16", "fd00:242::/48"]
-      minIPv4PrefixLen: 24
-      minIPv6PrefixLen: 64
       allowPlaintextOptOut: true
       maxConntrackPerCluster: 262144
-      nodeCIDRVerification:
-        mode: SignedProofToken
-        maxProofTTLHours: 72
-        cidrProofTrust:
-          jwksEndpoint:
-            url: "https://mado-controller-workload-b.mado-system.svc.clusterset.local:8443/.well-known/jwks.json"
-            trustBundleRef: workload-b-spiffe-bundle
-            expectedServerSPIFFEID: "spiffe://workload-b.corp/ns/mado-system/sa/mado-controller"
       authMethods:
         - authMode: Spiffe
-          trustDomain: workload-b.corp
-          trustBundleRef: workload-b-spiffe-bundle
-          spiffeIDPrefix: "spiffe://workload-b.corp/node/"
+          trustDomain: workload-c.corp
+          trustBundleRef: workload-c-spiffe-bundle
+          spiffeIDPrefix: "spiffe://workload-c.corp/node/"
           serviceAccountSuffix: "/sa/mado-router"
   deniedDestinationCIDRs:              # IPv4/IPv6 特殊網 (::ffff:0:0/96 含) + GW eth0 CIDR + net1 BGP ピア IP を自動内蔵拒否
     - "10.0.0.0/8"
@@ -142,10 +132,7 @@ spec:
     spiffeWorkloadAPI:
       socketPath: /run/spire/sockets/agent.sock
       svidHint: mado-router
-    nodeCIDRProof:
-      mode: SignedProofToken           # 既定推奨: SignedProofToken (40-60% 広域ジッター更新) | X509RFC3779
-      ttlHours: 48
-      ephemeralCacheOnly: false        # false: 専用 /var/lib/mado-router-cache (0700, 秘密鍵禁止) | true: emptyDir(Memory) 限定
+  ephemeralCacheOnly: false            # false: 専用 /var/lib/mado-router-cache (0700, 秘密鍵禁止) | true: emptyDir(Memory) 限定
 ```
 
 ---
@@ -171,8 +158,7 @@ spec:
     failureThreshold: 3
     recoveryCooldownSeconds: 300
     onViolation: AlertOnly             # AlertOnly (既定) | FallbackToEncrypted
-  underlayNatFree: true                # 非SocketLB 検知時は自動 N=1 縮退
-  rssEntropyPorts: 8                   # 既定 8 (最大 16, 2の冪乗; 49152+slot*N 予約帯)
+  rssEntropyPorts: 8                   # 既定 8 (最大 16, 2の冪乗; 49152+slot*N 予約帯; 複数 GW 分散 VIP 時は自動 N=1)
   encryptedConnsPerGateway: 1          # 1..4 (Encrypted モード専用; PlaintextOptOut は常に 1 接続/GW)
   sharding:
     algorithm: HRW                     # FNV-1a + SplitMix64
@@ -196,19 +182,26 @@ spec:
       - { protocol: TCP, port: 53 }
     quotas:
       newFlowsPerSecPerPod: 200
-  backends:                            # DC / Zone ローカル優先は明示的 Zone/DC 別 ServiceImport で構成
+  backends:                            # DC / Zone ローカル優先は明示的 ClusterProfile + priority で構成
     - name: dc-a-zone1-primary
       priority: 10
-      shards:
-        - { kind: ServiceImport, name: mado-gw-internet-s0, namespace: mado-system, port: 4433 }
-        - { kind: ServiceImport, name: mado-gw-internet-s1, namespace: mado-system, port: 4433 }
-        - { kind: ServiceImport, name: mado-gw-internet-s2, namespace: mado-system, port: 4433 }
-        - { kind: ServiceImport, name: mado-gw-internet-s3, namespace: mado-system, port: 4433 }
+      discovery:
+        clusterProfileRef:
+          name: gw-dca                 # multicluster.x-k8s.io/v1alpha1 ClusterProfile (同一クラスタ時は省略可)
+          namespace: mado-system
+        endpointMode: PodIP            # PodIP (EndpointSlice 直接) | LoadBalancerVIP (Service.status.loadBalancer)
+        gatewayNamespace: mado-system
+        shardServices:
+          - { name: mado-gw-internet-s0, port: 4433 }
+          - { name: mado-gw-internet-s1, port: 4433 }
+          - { name: mado-gw-internet-s2, port: 4433 }
+          - { name: mado-gw-internet-s3, port: 4433 }
       tls:
-        serverName: mado-gw-internet.mado-system.svc.clusterset.local
+        serverName: mado-gw-internet.mado-system.svc.local
         acceptedServerVerifiers:       # 無停止移行時は最大 2 件並記可 (独立 RootCertStore 必須)
           - mode: KubernetesPKI
             caConfigMapRef: { name: bundle-gw-dca, namespace: mado-system }
+            # または clusterProfileRef 経由のリモート ConfigMap 指定可
           # - mode: Spiffe
           #   expectedServerSPIFFEID: "spiffe://gw-dca.corp/ns/mado-system/sa/mado-gateway"
     - name: dc-b-dr
@@ -216,27 +209,37 @@ spec:
       drMode: ControllerCanaryCold
       dataMode: Encrypted
       reconnectJitterSeconds: 15
-      shards:
-        - { kind: ServiceImport, name: mado-gw-dr-s0, namespace: mado-system, port: 4433 }
-        - { kind: ServiceImport, name: mado-gw-dr-s1, namespace: mado-system, port: 4433 }
+      discovery:
+        clusterProfileRef: { name: gw-dcb, namespace: mado-system }
+        endpointMode: LoadBalancerVIP
+        gatewayNamespace: mado-system
+        shardServices:
+          - { name: mado-gw-dr-s0, port: 4433 }
+          - { name: mado-gw-dr-s1, port: 4433 }
 ```
 
 ---
 
-## 4. `EgressRoute` & `EgressPolicySnapshot` & Admission Webhook 不変条件
+## 4. `EgressRoute` & `EgressRouterConfig` & Admission Webhook 不変条件
 
 ### 4.1 `EgressRoute`（Workload クラスタ・Namespace-scoped）
 - `EgressBackend.spec.egressPolicy` の範囲外要求は `Accepted=False (Reason: PolicyViolation)` ＋コンパイル時 `POOL_BLACKHOLE`。
 - Status Condition に `NetworkPolicyBypassed=True`（Reason: `DedicatedEgressInterface`）を常時明示。
 
-### 4.2 `EgressPolicySnapshot`（Workload クラスタ・内部生成）
-- `EgressBackend` ごとに分割生成（デバウンス 1s）。
-- 内容は解決済み Pod IP ではなく **`(namespace, podSelector) -> policy_group_id` および LPM ルール** のみ（数 KB）。`.status` には宣言的判定のみ記録し、動的件数は Prometheus メトリクス専用とする。
+### 4.2 `EgressRouterConfig`（Workload クラスタ・`mado-system` Namespace・Controller 自動生成）
+- `mado-controller (workload)` が `EgressBackend` ごとに 1 オブジェクト生成（デバウンス 1s、数 KB）。
+- `mado-router` が Watch する唯一の実行設定 CRD であり、以下を解決済みで保持する：
+  - `policyGeneration`: ポリシー実質変更時のみ単調増加（`cfg.policy_gen++` のトリガ；エンドポイント変化のみでは上げない）
+  - 実行パラメータ（`dataMode`, `optOutFallback`, `rssEntropyPorts`, `quicControl`, `underlayCryptoGuard` 等）
+  - `policyGroups[]`: `(id, namespace, podSelector)` → 検証済み許可/拒否 CIDR・プロトコル・ポート・`newFlowsPerSecPerPod`（解決済み Pod IP は含めない）
+  - `backends[]`: `ClusterProfile` から解決済みのシャード別エンドポイント一覧（`{ address, port, kind: PodIP|LoadBalancerVIP, ready, terminating }`）および解決済み Gateway CA（`caBundlePEM`）
+- `.status` には宣言的判定のみ記録し、動的件数は Prometheus メトリクス専用とする。
 
 ### 4.3 Validating / Mutating Admission Webhook 必須拒否ルール
 1. `hostNetwork: true` の Pod、`kube-system`、CNI Namespace、`mado-system` へのアタッチを拒否（`mado-node-agent` 実行時チェックと二重防御）。
 2. `auditLog.source == CtNetlinkDestroy` かつ `onBufferFull == FailClosed` の矛盾組み合わせを拒否。
-3. `allowedClients[].authMethods[]` 内の重複 `trustDomain` / 重複パターン、および `exactSPIFFEID` 指定時の `bindProofToCertSPKI: true` 欠落を拒否。
-4. `jwksEndpoint.url` / `spiffeBundleEndpoint.url` の非 `https://`・リンクローカル/メタデータ IP（SSRF）・TLS 信頼ピン欠落を拒否。
-5. `EgressNodeConfig` の複数作成（シングルトン違反）および `StaticPartner` での不正更新戦略を拒否。
-6. Opt-In Mutating Webhook（Worker ノードに直接インターネット抜去経路が残る例外環境のみ）: 対象 Namespace 限定（`kube-system` 除外、`failurePolicy: Fail`）で超軽量 `initContainer` を注入し 1st-Packet Fail-Close を保証。
+3. `allowedClients[].authMethods[]` 内の重複 `trustDomain` / 重複パターン、および `allowedClusterCIDRs` の空配列・`/0` CIDR を拒否。
+4. `returnFlowTable.tcpMaxEntries < nat.conntrack.maxEntries`（3 層タイムアウト／容量不変条件違反）を拒否。
+5. `spiffeBundleEndpoint.url` の非 `https://`・リンクローカル/メタデータ IP（SSRF）・TLS 信頼ピン欠落を拒否。
+6. `EgressNodeConfig` の複数作成（シングルトン違反）および `StaticPartner` での不正更新戦略を拒否。
+7. Opt-In Mutating Webhook（Worker ノードに直接インターネット抜去経路が残る例外環境のみ）: 対象 Namespace 限定（`kube-system` 除外、`failurePolicy: Fail`）で超軽量 `initContainer` を注入し 1st-Packet Fail-Close を保証。

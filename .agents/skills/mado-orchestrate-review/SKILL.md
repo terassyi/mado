@@ -32,7 +32,7 @@ description: >-
 
      Verify:
      1. All mandatory invariants in the referenced docs/spec/*.md files, and presence of `spec: <file>.md §X.Y` tags on critical invariants in code/tests/Kani/TLA+.
-     2. 5-binary dependency boundaries and privilege separation (no kube/crd in gateway, no tls/tunnel in node-agent, no aya/netlink in controller, no aya/tunnel in ctl, zero /dev/net/tun).
+     2. 5-binary dependency boundaries and privilege separation (no tls/tunnel in node-agent, no rtnetlink in router/gateway, no aya/netlink in controller, no aya/tunnel in ctl, minimal read-only RBAC on router/gateway with zero Secret/ClusterProfile access, zero /dev/net/tun).
      3. No v0.1.0 out-of-scope leakage (no SpiffeWorkloadAPI implementation, no physical NIC/ToR assumptions).
      4. Fail-Close behavior on auth/authz/PodCIDR/map-capacity failures.
      5. Any unstated/ambiguous spec area (mark BLOCK; do NOT guess) or contradiction/defect in docs/spec/ itself (report evidence, impact, and trade-off options).
@@ -74,7 +74,7 @@ description: >-
      References: docs/spec/datapath.md, docs/spec/security-auth.md, docs/development/testing.md
 
      Verify:
-     1. Linux >= 6.7 / netkit L3 / TCX / aya-ebpf verifier constraints, no bpf_loop checksum, strict 64B PtSessionVal alignment and has_v4/has_v6 checks, memory budget.
+     1. Linux >= 6.7 / netkit L3 / TCX / aya-ebpf verifier constraints, no bpf_loop checksum, strict 32B PtSessionVal alignment, cluster_cidrs LPM check, 5-tuple return table (BPF_NOEXIST, FIN/RST deletion, 1.5-2x conntrack sizing), memory budget.
      2. Rust soundness: unsafe minimization and // SAFETY: proof, no panic paths on untrusted input, integer overflow / indexing risks.
      3. Concurrency: tokio CancellationToken + explicit join/drain, no detached tasks, cancel-safety, deadlock/lock-ordering risks.
      4. Security/crypto correctness: secret zeroization/non-logging, anti-rollback, spoofing/bypass paths.

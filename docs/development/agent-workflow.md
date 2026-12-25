@@ -63,7 +63,7 @@ AI エージェントが Mado を実装・レビューする際の作業単位�
 - 同一エラーまたはゲート B の `BLOCK` 指摘が **2 回連続** したとき（状況・根拠・選択肢を整理して提示）
 - `docs/spec/` に未記載・曖昧な箇所があり、推測で埋める必要があるとき（`Spec Compliance Reviewer` も `BLOCK` とする）
 - `docs/spec/` 自体の矛盾・欠陥・非現実的な要件を見つけたとき（コード側で無理に辻褄を合わせず、根拠・影響範囲・仕様変更案を提示して ADR / 仕様更新を先に合意）
-- **既存の公開 API / CRD スキーマ / ABI レイアウト（64B `PtSessionVal` 等）への破壊的変更** が必要なとき
+- **既存の公開 API / CRD スキーマ / ABI レイアウト（32B `PtSessionVal` 等）への破壊的変更** が必要なとき
 - **`unsafe` ブロックの新規追加・権限境界（Cargo 禁止依存・capabilities・seccomp）の変更** が必要なとき
 - 新しい外部クレートを `Cargo.toml` に追加したいとき（必要理由・保守状況・FIPS/依存境界への影響を添えて確認）
 - **`git push`（`--force-with-lease` 含む）を実行するとき**（`main` への直 push は禁止。hooks でも常に `ask` を強制）

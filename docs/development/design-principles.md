@@ -32,7 +32,7 @@ Mado の設計は **関数型プログラミング・型安全・コンパイル
 可能な限り **すべての状態遷移・ビルダー・ハンドシェイク** に **typestate パターン** を徹底し、順序違反や未初期化アクセスをランタイムではなくコンパイルエラーで排除する。
 
 - **適用対象の例**:
-  - 認証・検証状態: `ProofToken<Unverified>` → `ProofToken<Verified>`、`PodCidrSet<Unverified>` → `PodCidrSet<Verified>`
+  - 認証・検証状態: `ClusterCidrSet<Unverified>` → `ClusterCidrSet<Verified>`、`CaBundle<Unverified>` → `CaBundle<Verified>`
   - プロトコル / ハンドシェイク: `ConnectIpStream<Idle>` → `ConnectIpStream<Open>` → `ConnectIpStream<Closed>`
   - 運用状態遷移: Router 2-Slot、3 ステップ `REKEY_DATA_SID_ACK`（`OfferSent` → `RouterAcked` → `GatewaySwitched`）、Gateway ドレイン（`Serving` → `Draining` → `Withdrawn`）
   - ビルダー: 必須設定が揃うまで `.build()` を生やさない型付きビルダー

@@ -69,7 +69,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 - **構造化ログ**: `tracing` を使用し、文字列結合ではなく構造化フィールド（例: `node = %node_name, slot_idx, pod_epoch`）で記録する。
 - **ログ出力禁止物**:
   - mTLS 秘密鍵・TLS セッション鍵
-  - `SignedProofToken` の生 JWS 文字列（`x-mado-node-cidr-proof`）
+  - 認証用クレデンシャル（`ClusterProfile` トークン・クライアント鍵素材等）
   - ServiceAccount トークン・認証ヘッダ・署名鍵素材
 - **Prometheus メトリクス命名**: `docs/spec/` の名称と完全一致させる（例: `mado_router_return_verification_drops_total`, `mado_gateway_spoofed_src_ip_drops_total`, `mado_datapath_rx_gso_passthrough_total`）。形式は `mado_<component>_<name>_<unit>`。
 - **高頻度パスでのログ禁止**: eBPF / パケット毎のホットパスに通常レベルのログを入れない（レート制限付きまたはカウンタメトリクスで観測）。
@@ -81,7 +81,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 - **単一ターゲット**: Linux >= 6.7（`netkit L3` + `BPF_NETKIT_PEER` + `TCX`）。旧カーネル互換分岐を持ち込まない。
 - **ゼロ `bpf_loop` チェックサム**: ソフトウェア `bpf_loop` チェックサムを使わず、カーネルネイティブ ENCAP（`BPF_F_ADJ_ROOM_ENCAP_*`）と `bpf_l4_csum_replace()` を使用する。
 - **検証の厳格化**:
-  - `pt_sessions` 参照時は必ず `has_v4` / `has_v6` フラグを確認した上で `(inner_src_ip & mask) == net` を検証する。
+  - `pt_sessions`（32B）＋ `cluster_cidrs` LPM Trie により `inner_src_ip ∈ allowedClusterCIDRs[cluster_id]` を検証し、5-tuple 戻り表の新規登録には必ず `BPF_NOEXIST` を用いる。
   - 戻り経路では逆 5-tuple（ICMP Error は埋め込み元 5-tuple）＋ `pod_epoch` ＋ `policy_gen` を必ず検証する。
 - **ベリファイア友好性**: 深いネストや不要な動的ループを避け、パケット境界チェック関数と早期 `TCX_DROP` / `TCX_PASS` を用いる。
 - **ドロップ理由の追跡**: `madoctl trace` で原因を一意に特定できるよう、ドロップ箇所ごとにカウンタ / 理由コードを記録する。
