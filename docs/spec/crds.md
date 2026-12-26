@@ -1,9 +1,9 @@
 # Mado（窓）— CRD & Admission Policy（CEL）仕様（`mado.terassyi.net/v1alpha1`）
 
-> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0004](../development/architecture-decisions/0004-cel-admission-policies-instead-of-webhooks.md)
+> 全体インデックス: [README.md](README.md) ｜ 関連: [security-auth.md](security-auth.md), [operations.md](operations.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0004](../development/architecture-decisions/0004-cel-admission-policies-instead-of-webhooks.md), [0008](../development/architecture-decisions/0008-encrypted-only-rfc9484-and-remove-plaintext-optout.md), [0009](../development/architecture-decisions/0009-k8s-v137-pod-certificate-request-and-cluster-trust-bundle.md)
 
 API Group: **`mado.terassyi.net/v1alpha1`**（5 CRD：`EgressGateway`, `EgressNodeConfig`, `EgressBackend`, `EgressRoute`, `EgressRouterConfig`）
-外部参照標準 API: SIG-Multicluster **`ClusterProfile`**（`multicluster.x-k8s.io/v1alpha1`）
+外部参照標準 API: SIG-Multicluster **`ClusterProfile`**（`multicluster.x-k8s.io/v1alpha1`）、Kubernetes v1.37 GA **`PodCertificateRequest`** & **`ClusterTrustBundle`**（`certificates.k8s.io/v1`）
 
 ---
 
@@ -26,8 +26,7 @@ spec:
     maxUnavailable: 1
   service:
     type: ClusterIP                    # ClusterIP (Pod IP 直接到達) | LoadBalancer (VIP 公開)
-    port: 4433                         # 純粋 QUIC / HTTP/3 / RFC 9484 ポート
-    plaintextGenevePort: 6081          # Opt-Out 標準 Geneve (RFC 8926) ポート (変更可; ADR 0007)
+    port: 4433                         # 純粋 QUIC / HTTP/3 / RFC 9484 ポート (ADR 0008)
     ipFamilyPolicy: PreferDualStack
   egressInterface: net1                # Multus 外部 VLAN 直結 (または専用 NIC)
   nat:
@@ -49,7 +48,7 @@ spec:
       tcpEstablishedTimeout: 1800s
       tcpTimeWaitTimeout: 30s
       udpStreamTimeout: 30s
-      notrackTunnelPort: true          # raw notrack で UDP/4433 および Geneve UDP/6081 の conntrack 消費 0
+      notrackTunnelPort: true          # raw notrack で UDP/4433 の conntrack 消費 0
   returnFlowTable:                     # conntrack の 1.5〜2 倍を推奨 (CRD CEL で >= conntrack.maxEntries を検証)
     tcpMaxEntries: 2097152
     udpMaxEntries: 524288
@@ -57,8 +56,8 @@ spec:
     timeoutSeconds: 60                 # terminationGracePeriodSeconds = timeout + bgpCooldown + 30s
     keepReadiness200DuringDrain: true  # SIGTERM 中も /readyz=200 OK 維持 (Cilium bpf_sock_destroy 防止)
   auditLog:
-    enabled: false                     # 非規制クラスタ既定 false; PCI-DSS/SOC2 は enabled: true + EgressRingBuf (NEW+DESTROY) 必須
-    source: CtNetlinkDestroy           # CtNetlinkDestroy (高CPS 1フロー1イベント) | EgressRingBuf (規制環境 NEW+DESTROY)
+    enabled: false                     # 非規制クラスタ既定 false; PCI-DSS/SOC2 は enabled: true + UserspaceFlowEvents (NEW+DESTROY) 必須
+    source: CtNetlinkDestroy           # CtNetlinkDestroy (高CPS 1フロー1イベント) | UserspaceFlowEvents (規制環境 NEW+DESTROY)
     sink: OtlpBatch                    # OtlpBatch | SyslogBatch (stdout JSON 禁止)
     onBufferFull: DropAndAlert         # DropAndAlert | FailClosed (CRD CEL で CtNetlinkDestroy + FailClosed は拒否)
   tls:
@@ -70,28 +69,29 @@ spec:
     identity:                          # 単一プロバイダ指定 (Phase 3 切替は Phase 1 acceptedServerVerifiers[] により単一ローリング置換)
       provider: KubernetesPKI          # 既定: KubernetesPKI | Opt-In: SpiffeWorkloadAPI (v0.2+)
       kubernetesPKI:
-        serverCertSecretRef: { name: gw-internet-tls } # Pod へ読み取り専用ボリュームマウント (Secret RBAC ゼロ)
+        mode: PodCertificateRequest    # PodCertificateRequest (K8s 1.37 GA) | SecretVolumeMount
+        signerName: mado.terassyi.net/gateway-server
+        # serverCertSecretRef: { name: gw-internet-tls } # SecretVolumeMount 選択時 (Secret RBAC ゼロ)
       # spiffeWorkloadAPI:
       #   socketPath: /run/spire/sockets/agent.sock
       #   svidHint: mado-gateway
       #   useFederatedBundles: true
-    clientTrustBundles:                # CA 証明書 (data["ca.crt"]) 専用。片方向ローカル ConfigMap / 双方向 ClusterProfile 両対応
+    clientTrustBundles:                # K8s 1.37 GA ClusterTrustBundle (クラスタ別 1 オブジェクト厳守・フラット結合禁止; ADR 0009)
       - name: workload-a-pki
-        caConfigMapRef: { name: bundle-workload-a }
+        clusterTrustBundleRef: { name: "mado.terassyi.net:workload-a" }
       - name: workload-b-pki
         clusterProfileRef:
           name: workload-b
           namespace: mado-system
-          remoteConfigMap: { name: mado-node-ca, namespace: mado-system }
+          remoteClusterTrustBundle: { name: "mado.terassyi.net:workload-b" }
       - name: workload-c-spiffe-bundle # GW 非 SPIFFE 時の自動同期 (v0.2+, TLS 信頼ピン必須)
         spiffeBundleEndpoint:
           url: "https://spire-bundle.workload-c.corp/bundle"
-          caConfigMapRef: { name: spire-bundle-endpoint-ca-workload-c }
+          clusterTrustBundleRef: { name: "mado.terassyi.net:spire-endpoint-workload-c" }
   allowedClients:                      # クラスタ単位 (clusterName) で定義! 移行窓中は authMethods[] に並存可
     - clusterName: workload-a
       # Cilium Multi-Pool IPAM の複数プール CIDR も任意本数登録可 (空配列・/0 禁止)
       allowedClusterCIDRs: ["10.241.0.0/16", "10.245.0.0/16", "fd00:241::/48"]
-      allowPlaintextOptOut: true       # 既定 false (Fail-Safe)
       maxConntrackPerCluster: 262144   # ctnetlink 非同期計上またはロックレスレート制限 (ct count スピンロック禁止)
       authMethods:                     # 各エントリは独立 RootCertStore で厳格ピニング (フラット統合厳禁)
         - authMode: KubernetesPKI
@@ -99,7 +99,6 @@ spec:
           allowedDNSSANPatterns: ["*.nodes.workload-a.corp"]  # 単一 DNS SAN + RFC 6125 単一ラベルのみ (CN 禁止)
     - clusterName: workload-c          # 例: SPIFFE Opt-In 済みクラスタ (v0.2+)
       allowedClusterCIDRs: ["10.242.0.0/16", "fd00:242::/48"]
-      allowPlaintextOptOut: true
       maxConntrackPerCluster: 262144
       authMethods:
         - authMode: Spiffe
@@ -127,7 +126,7 @@ spec:
   clientIdentity:
     provider: KubernetesPKI            # 既定: KubernetesPKI | Opt-In: SpiffeWorkloadAPI (v0.2+)
     kubernetesPKI:
-      mode: KubernetesCSR              # KubernetesCSR (mado-controller 承認・メモリ鍵のみ) | CertManagerCSI
+      mode: PodCertificateRequest      # PodCertificateRequest (K8s 1.37 GA・kubelet鍵生成; ADR 0009) | CertManagerCSI
       signerName: mado.terassyi.net/node-client
       dnsSANDomain: nodes.workload-a.corp  # <node-name>.nodes.workload-a.corp を 1 本のみ発行
     spiffeWorkloadAPI:
@@ -146,13 +145,11 @@ kind: EgressBackend
 metadata:
   name: prod-internet
 spec:
-  dataMode: PlaintextOptOut            # 既定: Encrypted（明示設定のみ・自動フォールバックなし / ADR 0006）
   connectionActivation: OnDemand       # OnDemand (既定: マッチPod>=1時のみ接続, idleTTL=5m) | Always
   quicControl:
     keepAliveIntervalSeconds: 1
     deadTimeoutSeconds: 4
-  rssEntropyPorts: 8                   # 既定 8 (最大 16, 2の冪乗; 49152+slot*N 予約帯; 複数 GW 分散 VIP 時は自動 N=1)
-  encryptedConnsPerGateway: 1          # 1..4 (Encrypted モード専用; PlaintextOptOut は常に 1 接続/GW)
+  encryptedConnsPerGateway: 1          # 1..4 (高帯域ノード向け並列 QUIC 接続数; 既定 1)
   sharding:
     algorithm: HRW                     # FNV-1a + SplitMix64
     reconnectJitterSeconds: 5          # 障害フェイルオーバー用 (定期ローテは TTL 40-60% 広域ジッターで分離)
@@ -193,14 +190,13 @@ spec:
         serverName: mado-gw-internet.mado-system.svc.local
         acceptedServerVerifiers:       # 無停止移行時は最大 2 件並記可 (独立 RootCertStore 必須)
           - mode: KubernetesPKI
-            caConfigMapRef: { name: bundle-gw-dca, namespace: mado-system }
-            # または clusterProfileRef 経由のリモート ConfigMap 指定可
+            clusterTrustBundleRef: { name: "mado.terassyi.net:gw-dca" }
+            # または clusterProfileRef 経由のリモート ClusterTrustBundle 指定可
           # - mode: Spiffe
           #   expectedServerSPIFFEID: "spiffe://gw-dca.corp/ns/mado-system/sa/mado-gateway"
     - name: dc-b-dr
       priority: 20
       drMode: ControllerCanaryCold
-      dataMode: Encrypted
       reconnectJitterSeconds: 15
       discovery:
         clusterProfileRef: { name: gw-dcb, namespace: mado-system }
@@ -223,7 +219,7 @@ spec:
 - `mado-controller (workload)` が `EgressBackend` ごとに 1 オブジェクト生成（デバウンス 1s、数 KB）。
 - `mado-router` が Watch する唯一の実行設定 CRD であり、以下を解決済みで保持する：
   - `policyGeneration`: ポリシー実質変更時のみ単調増加（`cfg.policy_gen++` のトリガ；エンドポイント変化のみでは上げない）
-  - 実行パラメータ（`dataMode`, `rssEntropyPorts`, `quicControl` 等）
+  - 実行パラメータ（`encryptedConnsPerGateway`, `quicControl` 等）
   - `policyGroups[]`: `(id, namespace, podSelector)` → 検証済み許可/拒否 CIDR・プロトコル・ポート・`newFlowsPerSecPerPod`（解決済み Pod IP は含めない）
   - `backends[]`: `ClusterProfile` から解決済みのシャード別エンドポイント一覧（`{ address, port, kind: PodIP|LoadBalancerVIP, ready, terminating }`）および解決済み Gateway CA（`caBundlePEM`）
 - `.status` には宣言的判定のみ記録し、動的件数は Prometheus メトリクス専用とする。

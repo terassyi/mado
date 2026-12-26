@@ -34,7 +34,7 @@ Mado の設計は **関数型プログラミング・型安全・コンパイル
 - **適用対象の例**:
   - 認証・検証状態: `ClusterCidrSet<Unverified>` → `ClusterCidrSet<Verified>`、`CaBundle<Unverified>` → `CaBundle<Verified>`
   - プロトコル / ハンドシェイク: `ConnectIpStream<Idle>` → `ConnectIpStream<Open>` → `ConnectIpStream<Closed>`
-  - 運用状態遷移: Router 2-Slot、3 ステップ HTTP/3 `REKEY`（`Idle` → `OfferIssued` → `Committed` → `Completed`）、Gateway ドレイン（`Serving` → `Draining` → `Withdrawn` → `Released`）
+  - 運用状態遷移: Pod 配線同期バリア（`Discovered` → `RouterSynced` → `UrpfLocked` → `Wired`）、Router 2-Slot、Gateway ドレイン（`Serving` → `Draining` → `Withdrawn` → `Released`）
   - ビルダー: 必須設定が揃うまで `.build()` を生やさない型付きビルダー
 - **実装原則**:
   - 状態遷移メソッドは **旧状態を move（`self` を消費）** して新状態を返す（旧状態への誤った再利用をコンパイル時に防ぐ）。

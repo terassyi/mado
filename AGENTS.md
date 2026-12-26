@@ -8,12 +8,12 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 
 - 全体インデックス・核心原則: [docs/spec/README.md](docs/spec/README.md)
 - 全体構成・権限分離・End-to-End 経路: [docs/spec/architecture.md](docs/spec/architecture.md)
-- データパス・eBPF・32B `pt_sessions`・5-tuple 戻り表・3 層タイムアウト: [docs/spec/datapath.md](docs/spec/datapath.md)
+- データパス・eBPF・純粋 RFC 9484 QUIC・5-tuple 戻り表・3 層タイムアウト: [docs/spec/datapath.md](docs/spec/datapath.md)
 - 認証・ゼロトラスト・クラスタ単位 PodCIDR・監査・`mado_nat`: [docs/spec/security-auth.md](docs/spec/security-auth.md)
-- 5 CRD（`EgressRouterConfig` 含）・`ClusterProfile`・CRD CEL / Admission Policy 不変条件: [docs/spec/crds.md](docs/spec/crds.md)
-- Pod 動的配線・HRW・3 層 Zero-Drop・3 ステップ HTTP/3 `REKEY`・BGP/BFD: [docs/spec/operations.md](docs/spec/operations.md)
+- 5 CRD（`EgressRouterConfig` 含）・`ClusterProfile` / `PodCertificateRequest` / `ClusterTrustBundle`・CRD CEL / Admission Policy 不変条件: [docs/spec/crds.md](docs/spec/crds.md)
+- Pod 動的配線・HRW・3 層 Zero-Drop・Make-Before-Break・FRR/BIRD BGP/BFD: [docs/spec/operations.md](docs/spec/operations.md)
 - 全体デザイン: [docs/design/overview.md](docs/design/overview.md)
-- クリーンルーム実装ロードマップ（M0〜M7・31 ステップ）: [docs/development/roadmap.md](docs/development/roadmap.md)
+- クリーンルーム実装ロードマップ（M0〜M7・30 ステップ）: [docs/development/roadmap.md](docs/development/roadmap.md)
 - コードスタイル & 実装規約: [docs/development/code-style.md](docs/development/code-style.md)
 - 設計原則・抽象化・typestate・Trait ガードレール: [docs/development/design-principles.md](docs/development/design-principles.md)
 - テスト戦略・Fake/形式検証: [docs/development/testing.md](docs/development/testing.md)
@@ -25,20 +25,20 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 ## 2. 技術前提 & クリーンルーム方針
 
 - **対象カーネル**: Linux >= 6.7 単一ターゲット（`netkit L3` + `BPF_NETKIT_PEER` + `TCX` のみ）
-- **対象 Kubernetes**: 最新安定版単一バージョン
+- **対象 Kubernetes**: 最新安定版単一バージョン（v1.37+ GA: `PodCertificateRequest`・`ClusterTrustBundle`・`MutatingAdmissionPolicy` 前提）
 - **実装スタック**: Pure Rust（`aya` / `aya-ebpf`、`kube-rs`、`quinn` / `h3` / `rustls` with `aws-lc-rs` / `aws-lc-fips`）
 - **ビルド高速化**: `mold` リンカ、`sccache`、`cargo-nextest`、`cargo-chef`（Docker）
 - **クリーンルーム**: PoC コードは参照しない。`docs/spec/` のみを正本とする。
 - **言語方針**: コード中（識別子・コメント・doc comment・ログ/エラーメッセージ・テスト名）および GitHub 上のテキスト（コミットメッセージ・PR・Issue・レビュー）は **英語** で書く。Rust コードの識別子は省略せずフルスペルを使う（[docs/development/code-style.md](docs/development/code-style.md) §7）。
-- **v0.1.0 スコープ外**: 実機 NIC / 実 ToR ハードウェアテスト、`SpiffeWorkloadAPI` 実体実装 & SPIRE E2E（v0.1.0 では CRD スキーマ・`IdentityProvider` Trait・独立 `RootCertStore` ピニングの互換境界のみ用意し、実装は v0.2+）。
+- **v0.1.0 スコープ外**: ① 実機 NIC / 実 ToR ハードウェアテスト、② `SpiffeWorkloadAPI` 実体実装 & SPIRE E2E（v0.1.0 では CRD スキーマ・`IdentityProvider` Trait・独立 `RootCertStore` ピニングの互換境界のみ用意し、実装は v0.2+）、③ `PlaintextOptOut` 高速パス（ADR 0007: 標準 Geneve RFC 8926 + 3 ステップ HTTP/3 `REKEY` — v0.1.0 は純粋 RFC 9484 QUIC 一本化＋拡張境界のみ確立し、実装は v0.2+、ADR 0008）。
 
 ## 3. 設計の核心原則（5 箇条）
 
 1. **真の CNI / IPAM / MCS 独立 & TUN 完全ゼロ**: `eth0` 無改変・CNI プラグイン不要・`/dev/net/tun` 不使用・MCS 実装不要。Cilium Multi-Pool IPAM 等のエフェメラル PodCIDR に無改造対応し、クラスタ間ディスカバリは `ClusterProfile`（`multicluster.x-k8s.io/v1alpha1`）による直接 K8s API 取得（Pod IP / LoadBalancer VIP 両対応）を用いる。
-2. **特権配線とパケット終端の物理分離 & K8s 最小 RBAC**: `mado-node-agent`（ホスト特権・ネットワーク非露出・秘密鍵なし）と `mado-router`（非特権・`CAP_SYS_ADMIN` なし）を分離。設定配信は K8s ネイティブ Watch に統一し、`mado-router`（`EgressRouterConfig` + 自ノード CSR のみ）と `mado-gateway`（`EgressGateway` + CA `ConfigMap` 読取専用のみ）は `Secret`・`ClusterProfile`・書込権限ゼロとする。
-3. **認証レイヤー分離 & SPIFFE Opt-In 柔軟性**: 認証はセッション確立時 1 回のみ。既定 `KubernetesPKI`（ノード毎エフェメラル鍵・メモリ/`tmpfs` のみ）、`SpiffeWorkloadAPI` は v0.2+ Opt-In。
-4. **全経路 PodCIDR 検証 & 防御的 5-tuple 戻り経路**: Pod 侵害は uRPF で 100% 遮断、Gateway は 32B `pt_sessions` + クラスタ CIDR LPM（および Encrypted/GSO ユーザー空間）で `allowedClusterCIDRs` を強制検証。戻り経路は Gateway 5-tuple 戻り表（`conntrack` の 1.5〜2 倍・`BPF_NOEXIST`・FIN/RST 能動削除）と Router `rt_flow_table` + `pod_epoch` + `policy_gen` で防御する。
-5. **3 層すべて Zero-Drop 運用**: Agent（bpffs ピン留め）・Router（2-Slot + 動的ピンマップ）・Gateway（Post-Drain BGP `/32` Withdraw + BFD）の全層で無停止更新・縮退可能にする。
+2. **特権配線とパケット終端の物理分離 & K8s 最小 RBAC**: `mado-node-agent`（ホスト特権・ネットワーク非露出・秘密鍵なし）と `mado-router`（非特権・`CAP_SYS_ADMIN` なし）を分離。設定配信は K8s ネイティブ Watch に統一し、`mado-router`（`EgressRouterConfig` RO のみ）と `mado-gateway`（`EgressGateway` + `ClusterTrustBundle` RO のみ・v0.1.0 は `CAP_BPF` 不要）はともに **`ConfigMap`・`Secret`・`ClusterProfile`・書込権限完全ゼロ** とする（ADR 0008 / 0009）。
+3. **認証レイヤー分離 & K8s 1.37 標準化 + SPIFFE Opt-In**: 認証はセッション確立時 1 回のみ。既定は K8s v1.37 GA `PodCertificateRequest`（kubelet 鍵生成・自動ローテーション）＋クラスタ別 `ClusterTrustBundle`（独立 `RootCertStore` ピニング）、`SpiffeWorkloadAPI` は v0.2+ Opt-In。
+4. **全経路暗号化（v0.1.0 純粋 RFC 9484 QUIC）・PodCIDR 検証 & 防御的 5-tuple 戻り経路**: Pod 侵害は uRPF で 100% 遮断、Gateway はメモリ安全な Rust ユーザー空間 1 箇所で `allowedClusterCIDRs` と 5-tuple 戻り表（`conntrack` の 1.5〜2 倍・`insert_if_absent`・FIN/RST 能動削除）を強制し、Router は `rt_flow_table` + `pod_epoch` + `policy_gen` で戻り経路を防御する（独自ワイヤプロトコル完全ゼロ）。
+5. **3 層すべて Zero-Drop 運用**: Agent（bpffs ピン留め）・Router（2-Slot + 動的ピンマップ）・Gateway（Post-Drain BGP `/32` Withdraw + BFD、FRR/BIRD 外部委譲）の全層で無停止更新・縮退可能にする。
 
 ## 4. 5 バイナリの依存境界（コンパイル時強制）
 
@@ -47,8 +47,8 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 | バイナリ | ディレクトリ | 禁止依存 |
 |---|---|---|
 | `mado-node-agent` | `node-agent/` | `mado-tls`, `mado-tunnel`, `quinn`, `h3`, `rustls` |
-| `mado-router` | `router/` | `rtnetlink`（ホスト特権配線禁止。K8s RBAC は `EgressRouterConfig` + 自ノード CSR のみ） |
-| `mado-gateway` | `gateway/` | `rtnetlink`（ホスト特権配線禁止。K8s RBAC は `EgressGateway` + CA `ConfigMap` 読取専用のみ、`Secret`/`ClusterProfile` ゼロ） |
+| `mado-router` | `router/` | `rtnetlink`（ホスト特権配線禁止。K8s RBAC は `EgressRouterConfig` 読取専用のみ・書込権限ゼロ） |
+| `mado-gateway` | `gateway/` | `aya`, `aya-ebpf`, `mado-bpf-loader`, `rtnetlink`（v0.1.0 eBPF ゼロ・ホスト特権配線禁止。K8s RBAC は `EgressGateway` + `ClusterTrustBundle` 読取専用のみ、`ConfigMap`/`Secret`/`ClusterProfile`/書込権限ゼロ） |
 | `mado-controller` | `controller/` | `aya`, `aya-ebpf`, `mado-bpf-loader`, `rtnetlink` |
 | `madoctl` | `ctl/` | `aya`, `aya-ebpf`, `mado-bpf-loader`, `mado-tunnel` |
 

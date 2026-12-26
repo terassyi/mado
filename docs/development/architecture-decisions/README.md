@@ -19,4 +19,6 @@ Mado の重要な設計判断（仕様の具体化、技術選定、トレード
 | [0004](0004-cel-admission-policies-instead-of-webhooks.md) | Admission Webhook サーバを廃止し CRD CEL & `Validating`/`MutatingAdmissionPolicy` へ統一 | Accepted |
 | [0005](0005-grpc-over-uds-for-agent-router.md) | `mado-node-agent` ↔ `mado-router` 間 UDS RPC に gRPC over UDS（`tonic` TLS 無効）を採用 | Accepted |
 | [0006](0006-no-implicit-transport-fallback-and-remove-underlay-guard.md) | トランスポート自動フォールバック（`optOutFallback`）および `underlayCryptoGuard` の廃止 | Accepted |
-| [0007](0007-standardize-optout-geneve-and-http3-rekey.md) | Opt-Out データプレーンの Geneve（RFC 8926）標準化 & `REKEY` の標準 HTTP/3 `POST` API 化 | Accepted |
+| [0007](0007-standardize-optout-geneve-and-http3-rekey.md) | Opt-Out データプレーンの Geneve（RFC 8926）標準化 & `REKEY` の標準 HTTP/3 `POST` API 化 | Accepted (v0.2+) |
+| [0008](0008-encrypted-only-rfc9484-and-remove-plaintext-optout.md) | v0.1.0 の純粋 RFC 9484 QUIC 一本化（Geneve Opt-Out の v0.2+ 延期）・Gateway eBPF 延期・BGP/BFD の FRR/BIRD 委譲 | Accepted |
+| [0009](0009-k8s-v137-pod-certificate-request-and-cluster-trust-bundle.md) | Kubernetes v1.37 GA `PodCertificateRequest` & `ClusterTrustBundle` 採用による鍵管理・CA 配布の標準化 | Accepted |

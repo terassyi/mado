@@ -1,6 +1,6 @@
 # ADR 0007: Opt-Out データプレーンの Geneve（RFC 8926）標準化 & `REKEY` の標準 HTTP/3 `POST` API 化
 
-- **Status**: Accepted
+- **Status**: Accepted (Target: v0.2+ per [ADR 0008](0008-encrypted-only-rfc9484-and-remove-plaintext-optout.md))
 - **Date**: 2026-12-26
 - **Deciders**: Mado maintainers
 - **Supersedes / Updates**: 仕様 v3.0 の独自 16B Plaintext ヘッダ（`0x1E47` on UDP/4433）および独自 HTTP Capsule（`REKEY_DATA_SID_OFFER` / `REKEY_DATA_SID_ACK`）を標準プロトコルへ置換

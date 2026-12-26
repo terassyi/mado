@@ -1,6 +1,6 @@
 # Mado（窓）— 運用・無停止アップグレード・BGP/BFD・監視仕様
 
-> 全体インデックス: [README.md](README.md) ｜ 関連: [datapath.md](datapath.md), [security-auth.md](security-auth.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0007](../development/architecture-decisions/0007-standardize-optout-geneve-and-http3-rekey.md)
+> 全体インデックス: [README.md](README.md) ｜ 関連: [datapath.md](datapath.md), [security-auth.md](security-auth.md) ｜ ADR: [0001](../development/architecture-decisions/0001-cluster-scoped-podcidr-and-5tuple-return-table.md), [0002](../development/architecture-decisions/0002-clusterprofile-direct-discovery.md), [0003](../development/architecture-decisions/0003-k8s-native-config-distribution.md), [0008](../development/architecture-decisions/0008-encrypted-only-rfc9484-and-remove-plaintext-optout.md), [0009](../development/architecture-decisions/0009-k8s-v137-pod-certificate-request-and-cluster-trust-bundle.md)
 
 ---
 
@@ -20,7 +20,7 @@
 
 - **Controller 全滅耐性**:
   - `mado-router` は最新の有効な `EgressRouterConfig` を専用キャッシュ `/var/lib/mado-router-cache`（または `emptyDir(Memory)`）に保持するため、**`mado-controller` 全滅中でも証明書有効期間中は新規起動 Pod の配線・ポリシー適用・外部通信が 100% 継続**する。
-  - `mado-gateway` も `EgressGateway` と CA `ConfigMap` の最新有効状態をメモリキャッシュし、リモート apiserver 断や Controller 停止時は空更新での破棄を禁止して既存・新規通信を継続する。
+  - `mado-gateway` も `EgressGateway` と `ClusterTrustBundle` の最新有効状態をメモリキャッシュし、リモート apiserver 断や Controller 停止時は空更新での破棄を禁止して既存・新規通信を継続する。
 - **HRW シャーディング（`ClusterProfile` 直接取得）**:
   - FNV-1a + SplitMix64 により `S=4 → S=5` ライブ増設時の移動ノードを ~20% に抑制。
   - `OnDemand` 遅延接続（自ノードにマッチ Pod &ge; 1 時のみ接続、idleTTL 5m）、`probeCoveragePercent: 90`、Primary シャード全滅時は HRW `ranked[1]` へ均等退避。
@@ -43,22 +43,18 @@
 - **Gateway 側の自然な 2-Slot 収容**:
   - Gateway は全フローを 5-tuple 戻り表（`5-tuple -> router_session_id`）で管理しているため、`old_router` と `new_router` が別 `router_session_id` として同時にアクティブになるだけで、既存アイドル／サーバプッシュ TCP は確実に `old_router` へ、新規フローは `new_router` へ返送される（`dual_router_flag` 不要）。
 
-### 3.3 同一 Router Pod 定期ローテーション（3 ステップ HTTP/3 `REKEY`・ADR 0007）
-- **不変条件**: 同一 Router Pod の定期再接続では **`router_session_id` および Router 側 `slot_idx` / `slot_gen` を維持**する（5-tuple 戻り表の書き換えゼロ）。SVID/証明書更新は RFC 9001 §4.4 に従い Make-Before-Break 新規接続を使い、同一証明書有効期間内の `data_sid` 更新は **同一 mTLS QUIC 接続上の標準 HTTP/3 `POST` API**（独自 RFC 9297 Capsule 不使用）を用いる。Gateway からの早期更新・ドレイン要求は標準 HTTP/3 `GOAWAY`（RFC 9114 §5.2）のみを用いる。
-- **3 ステップ ACK 駆動切替（0.5 RTT 欠損排除）**:
-  1. Router が `POST /mado/v1/plaintext-sessions/rekey` を送信 → Gateway が新 `pt_sessions[data_sid_new]` のみ登録（`router_sessions[router_session_id].active_data_sid` は `data_sid_old` 維持）し、`200 OK` で `data_sid_new` を返却。
-  2. Router が自側 BPF へ `data_sid_new` 登録（新旧双方許容＋往路切替）し、`POST /mado/v1/plaintext-sessions/rekey/commit` を送信。
-  3. Gateway が `commit` 受信後に初めて `router_sessions[router_session_id].active_data_sid` を `data_sid_new` へ原子切替して `200 OK` を返し、グレース（10–30s）後に旧 `pt_sessions[data_sid_old]` を削除。
+### 3.3 同一 Router Pod 証明書ローテーション（RFC 9001 §4.4 Make-Before-Break・ADR 0008 / 0009）
+- **kubelet 自動ローテーション + Make-Before-Break**: `PodCertificateRequest`（`podCertificate` Projected Volume）または `CertManagerCSI` のファイル更新を検知すると、Router は RFC 9001 §4.4 に従い新証明書で **Make-Before-Break 新規 QUIC 接続** を確立し、新規フローを新接続へ切り替えてから旧接続をドレイン終了する（Gateway 5-tuple 戻り表は旧/新 QUIC セッションを独立収容するため 0 切断）。
 - **寿命クランプと Hold-On 境界**:
   - Router 再接続時刻: `min(max_connection_age_jittered, cert_not_after - margin)`。
   - Gateway 強制切断: `session_hard_deadline = min(now + max_session_age, peer_cert_not_after + expiredCertGraceSeconds)`（**`max_session_age >= max(24h, max_connection_age + expiredCertGraceSeconds)`**）。
   - `expiredCertGraceSeconds`（既定 `0s`、最大 `14400s`）は **既存確立済みセッション延命専用**（新規ハンドシェイク絶対禁止）。
 
-### 3.4 `mado-gateway` 無停止ドレイン & Post-Drain BGP `/32` Withdraw
-1. **Step 1 (`SIGTERM`)**: **`/readyz` は `200 OK` 維持、かつ BGP `/32` 広報も維持したまま**（既存対称フローの戻り経路を切らない）。`EndpointSlice` は `terminating=true, serving=true`（Workload Controller が `ClusterProfile` 経由でサブ秒検知）。
-2. **Step 2 (`GOAWAY`)**: 全アクティブセッションへ並列・ジッター付き（0〜5s）で `GOAWAY` 送出。
+### 3.4 `mado-gateway` 無停止ドレイン & Post-Drain BGP `/32` Withdraw（FRR / BIRD 委譲）
+1. **Step 1 (`SIGTERM`)**: **`/readyz` は `200 OK` 維持、かつ FRR/BIRD による BGP `/32` 広報も維持したまま**（既存対称フローの戻り経路を切らない）。`EndpointSlice` は `terminating=true, serving=true`（Workload Controller が `ClusterProfile` 経由でサブ秒検知）。
+2. **Step 2 (`GOAWAY`)**: 全アクティブセッションへ並列・ジッター付き（0〜5s）で標準 HTTP/3 `GOAWAY`（RFC 9114 §5.2）送出。
 3. **Step 3 (Drain 完了待ち)**: 伝播猶予＋ `active_flows == 0` 待ち（最大 `drain.timeoutSeconds = 60s`）。
-4. **Step 4 (最後に BGP Withdraw)**: **全フロー完了後に初めて外部 BGP `/32` を Withdraw** し、`bgpPostDrainCooldownSeconds`（10s）経過後にのみ別 Pod へ同 IP を再割当可能とする。
+4. **Step 4 (最後に BGP Withdraw)**: **全フロー完了後に初めて外部 FRR (`bgpd`/`bfdd`) または BIRD へ `/32` Withdraw を指示**し、`bgpPostDrainCooldownSeconds`（10s）経過後にのみ別 Pod へ同 IP を再割当可能とする（Rust での BGP/BFD プロトコル自前実装禁止、ADR 0008）。
 5. **`StaticPartner` 排他制約**: `maxSurge: 0, maxUnavailable: 1`（またはプールに `N+1` 予備 `/32`）を強制し、同一 `/32` の同時二重広報による ToR ECMP 破壊を禁止。
 
 ---
@@ -76,10 +72,9 @@
 
 - **診断 CLI**: `madoctl trace <ns>/<pod> <dst_ip>:<port> [proto]` による 1 コマンド経路・ドロップ理由特定。
 - **必須 Prometheus アラート**:
-  - `mado_datapath_rx_gso_passthrough_total > 0`（`rx-udp-gro-forwarding` による意図せぬユーザー空間落ち検知）
   - `mado_gateway_audit_dropped_events_total > 0`（監査ログ欠損検知）
-  - `mado_gateway_spoofed_src_ip_drops_total > 0`（Opt-Out / Encrypted 双方のクラスタ外 Pod IP スプーフィング検知）
-  - `mado_gateway_return_flow_hijack_drops_total > 0`（`BPF_NOEXIST` による既存フロー所有者上書き試行検知）
+  - `mado_gateway_spoofed_src_ip_drops_total > 0`（クラスタ外 Pod IP スプーフィング検知）
+  - `mado_gateway_return_flow_hijack_drops_total > 0`（`insert_if_absent` による既存フロー所有者上書き試行検知）
   - `mado_gateway_return_map_evictions_total > 0`（5-tuple 戻り表の追い出し発生検知）
   - `mado_gateway_expired_cert_grace_active_sessions > 0`（期限超過 Hold-On 継続セッション検知）
   - `mado_router_return_verification_drops_total > 0`（未要求インバウンド注入／IP 再利用漏洩／LRU 追い出し戻りドロップ検知）

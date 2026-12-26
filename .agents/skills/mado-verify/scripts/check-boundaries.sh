@@ -48,7 +48,7 @@ check_package() {
 
 check_package "mado-node-agent" "node-agent/Cargo.toml" mado-tls mado-tunnel quinn h3 rustls
 check_package "mado-router" "router/Cargo.toml" rtnetlink
-check_package "mado-gateway" "gateway/Cargo.toml" rtnetlink
+check_package "mado-gateway" "gateway/Cargo.toml" aya aya-ebpf mado-bpf-loader rtnetlink
 check_package "mado-controller" "controller/Cargo.toml" aya aya-ebpf mado-bpf-loader rtnetlink
 check_package "madoctl" "ctl/Cargo.toml" aya aya-ebpf mado-bpf-loader mado-tunnel
 

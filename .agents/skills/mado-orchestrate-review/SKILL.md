@@ -74,7 +74,7 @@ description: >-
      References: docs/spec/datapath.md, docs/spec/security-auth.md, docs/development/testing.md
 
      Verify:
-     1. Linux >= 6.7 / netkit L3 / TCX / aya-ebpf verifier constraints, no bpf_loop checksum, strict 32B PtSessionVal alignment, cluster_cidrs LPM check, 5-tuple return table (BPF_NOEXIST, FIN/RST deletion, 1.5-2x conntrack sizing), memory budget.
+     1. Linux >= 6.7 / netkit L3 / TCX / aya-ebpf verifier constraints (read-only Host & Router eBPF only in v0.1.0, zero eBPF on Gateway), pure RFC 9484 CONNECT-IP QUIC (UDP/4433), allowedClusterCIDRs verification, 5-tuple return table (insert_if_absent, FIN/RST deletion, 1.5-2x conntrack sizing), K8s 1.37 PodCertificateRequest & per-cluster ClusterTrustBundle isolation, memory budget.
      2. Rust soundness: unsafe minimization and // SAFETY: proof, no panic paths on untrusted input, integer overflow / indexing risks.
      3. Concurrency: tokio CancellationToken + explicit join/drain, no detached tasks, cancel-safety, deadlock/lock-ordering risks.
      4. Security/crypto correctness: secret zeroization/non-logging, anti-rollback, spoofing/bypass paths.

@@ -10,10 +10,10 @@
 | ドキュメント | 対象領域 | 状態 |
 |---|---|---|
 | [overview.md](overview.md) | 全体デザイン（クレート層構造・依存グラフ・共通型/Trait/エラー設計・バイナリ配線） | Draft |
-| [abi-and-proto.md](abi-and-proto.md) | Layer 0 デザイン（`mado-ebpf-common` 32B ABI & `mado-proto` 純粋コア・Cilium 抽象化の Rust 型システム化） | Draft |
-| [datapath-and-ebpf.md](datapath-and-ebpf.md) | データパス & eBPF デザイン（全 BPF マップ概要・`IpFamily`/`PacketView`/`Result` パイプライン） | Draft |
-| [router-gateway-maps.md](router-gateway-maps.md) | Router & Gateway データ構造・BPF マップ詳細設計（全 `#[repr(C)]` 定義・フラグ・ライフサイクル・メモリ試算） | Draft |
-| [data-handoff.md](data-handoff.md) | データ受け渡しデザイン（Control Plane / Data Plane / Kernel↔Userspace 境界・セッション確立・REKEY 順序） | Draft |
-| [crd-and-controller.md](crd-and-controller.md) | CRD・認証（`mado-tls`）・`mado-controller` デザイン（独立 `RootCertStore` ピニング・`KubernetesPKI`・`ClusterProfile` Reconciler） | Draft |
+| [abi-and-proto.md](abi-and-proto.md) | Layer 0 デザイン（`mado-ebpf-common` 共有 ABI & `mado-proto` 純粋コア・Cilium 抽象化の Rust 型システム化） | Draft |
+| [datapath-and-ebpf.md](datapath-and-ebpf.md) | データパス & eBPF デザイン（Host/Router パケット無改変 eBPF 2 本・純粋 RFC 9484 QUIC・Gateway Rust ユーザー空間） | Draft |
+| [router-gateway-maps.md](router-gateway-maps.md) | Router BPF マップ & Gateway Rust テーブル詳細設計（全データ構造・フラグ・ライフサイクル・メモリ試算） | Draft |
+| [data-handoff.md](data-handoff.md) | データ受け渡しデザイン（Control Plane / Data Plane / Kernel↔Userspace 境界・セッション確立・Make-Before-Break 更新） | Draft |
+| [crd-and-controller.md](crd-and-controller.md) | CRD・認証（`mado-tls`）・`mado-controller` デザイン（K8s 1.37 `PodCertificateRequest` / `ClusterTrustBundle`・独立 `RootCertStore` ピニング） | Draft |
 | [node-agent-and-uds.md](node-agent-and-uds.md) | `mado-node-agent` & gRPC over UDS 同期バリア デザイン（Typestate 配線・ABA 防止・2-Slot・`.proto`・`seccomp`） | Draft |
-| [ha-rekey-and-observability.md](ha-rekey-and-observability.md) | HA・無停止更新・3 ステップ HTTP/3 `REKEY`・Post-Drain BGP Withdraw・監査・`madoctl trace` デザイン | Draft |
+| [ha-rekey-and-observability.md](ha-rekey-and-observability.md) | HA・無停止更新・Make-Before-Break ローテーション・Post-Drain BGP Withdraw（FRR/BIRD 委譲）・監査・`madoctl trace` デザイン | Draft |
