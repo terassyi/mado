@@ -30,8 +30,9 @@ check_package() {
   fi
 
   local deps_output
-  if ! deps_output="$(cargo tree -p "$pkg" -e normal,build --prefix none --format '{p}' 2>/dev/null)"; then
-    echo "[mado-check-boundaries] Package '$pkg' not in workspace graph yet; skipping."
+  if ! deps_output="$(cargo tree -p "$pkg" --all-features -e normal,build --prefix none --format '{p}')"; then
+    echo "ERROR: [$pkg] failed to inspect dependency graph via cargo tree." >&2
+    violations=$((violations + 1))
     return 0
   fi
 

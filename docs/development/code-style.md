@@ -8,7 +8,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 
 ## 1. ツール & 基本フォーマット
 
-- **言語 / スタック**: Pure Rust（**Edition 2024**, `resolver = "2"`, `rust-toolchain.toml` で `stable` + `rustfmt` / `clippy` を固定。`aya` / `aya-ebpf`、`kube-rs`、`quinn` / `h3` / `rustls`）
+- **言語 / スタック**: Pure Rust（**Edition 2024**, `resolver = "3"`, `rust-toolchain.toml` で `stable` + `rustfmt` / `clippy` を固定。`aya` / `aya-ebpf`、`kube-rs`、`quinn` / `h3` / `rustls`）
 - **フォーマット**: `cargo fmt`（標準設定ベース。手作業の整形議論を避け、CI で `cargo fmt -- --check` を強制）
 - **Lint & Doc 検証**:
   - `cargo clippy --workspace --all-targets --all-features -- -D warnings`
