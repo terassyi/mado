@@ -23,6 +23,9 @@ jobs:
   changes:
     name: Detect Changed Paths
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       docker: ${{ steps.filter.outputs.docker }}
@@ -69,6 +72,17 @@ jobs:
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - '.cargo/**'
+              - 'ebpf-common/**'
+              - 'proto/**'
+              - 'crd/**'
+              - 'tls/**'
+              - 'tunnel/**'
+              - 'bpf-loader/**'
+              - 'node-agent/**'
+              - 'router/**'
+              - 'gateway/**'
+              - 'controller/**'
+              - 'ctl/**'
               - '.github/workflows/ci.yml'
             ci:
               - '.github/workflows/**'
@@ -235,7 +249,10 @@ jobs:
           context: .
           target: mado-node-agent
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-node-agent
+          cache-to: type=gha,scope=docker-mado-node-agent,mode=max
 
       - name: Build mado-router target image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -243,7 +260,10 @@ jobs:
           context: .
           target: mado-router
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-router
+          cache-to: type=gha,scope=docker-mado-router,mode=max
 
       - name: Build mado-gateway target image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -251,7 +271,10 @@ jobs:
           context: .
           target: mado-gateway
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-gateway
+          cache-to: type=gha,scope=docker-mado-gateway,mode=max
 
       - name: Build mado-controller target image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -259,7 +282,10 @@ jobs:
           context: .
           target: mado-controller
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-controller
+          cache-to: type=gha,scope=docker-mado-controller,mode=max
 
       - name: Build madoctl target image
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -267,7 +293,10 @@ jobs:
           context: .
           target: madoctl
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-madoctl
+          cache-to: type=gha,scope=docker-madoctl,mode=max
 
       - name: Verify FIPS 140-3 (aws-lc-fips) build inside container toolchain
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -275,7 +304,10 @@ jobs:
           context: .
           target: fips-toolchain-check
           push: false
-          cache-from: type=gha,scope=docker-chef
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-fips-toolchain-check
+          cache-to: type=gha,scope=docker-fips-toolchain-check,mode=max
 
   ci-gate:
     name: CI Gate
