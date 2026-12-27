@@ -420,18 +420,28 @@ mod tests {
         assert!(non_aes_gcm_suite.fips());
 
         let mut mixed_provider = rustls::crypto::aws_lc_rs::default_provider();
-        let expected_allowed_count = mixed_provider.cipher_suites.len();
+        let unfiltered_count = mixed_provider.cipher_suites.len();
+        let is_allowed_required_suite = |supported_suite: &rustls::SupportedCipherSuite| {
+            supported_suite.version().version == rustls::ProtocolVersion::TLSv1_3
+                && matches!(
+                    supported_suite.suite(),
+                    CipherSuite::TLS13_AES_256_GCM_SHA384 | CipherSuite::TLS13_AES_128_GCM_SHA256
+                )
+        };
+        let expected_allowed_count = mixed_provider
+            .cipher_suites
+            .iter()
+            .filter(|supported_suite| is_allowed_required_suite(supported_suite))
+            .count();
         mixed_provider.cipher_suites.push(non_aes_gcm_suite);
         assert!(mixed_provider.fips());
-        assert_eq!(
-            mixed_provider.cipher_suites.len(),
-            expected_allowed_count + 1
-        );
+        assert_eq!(mixed_provider.cipher_suites.len(), unfiltered_count + 1);
 
         let verified = validate_fips_provider(mixed_provider, FipsPolicy::Required)
             .expect("mixed FIPS provider should succeed after stripping non-AES-GCM suite");
         let provider = verified.as_ref();
         assert_eq!(provider.cipher_suites.len(), expected_allowed_count);
+        assert!(provider.cipher_suites.iter().all(is_allowed_required_suite));
         assert!(
             !provider
                 .cipher_suites
