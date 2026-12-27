@@ -15,7 +15,7 @@
 
 1. **`mado-node-agent` ↔ `mado-router` 間の UDS プロトコルに gRPC over UDS（`tonic` + `prost`）を採用する**。
    - **Listen 方向**: 従来どおり `mado-node-agent` 側が `/run/mado/agent.sock` を listen する（2-Slot Router 更新時のソケット衝突防止）。
-   - **認証**: ディレクトリ `0750`＋専用 UID/GID＋`tonic::transport::server::Connected` による接続時 **`SO_PEERCRED`（UID/GID）厳格検証**。
+   - **認証**: ディレクトリ `0750`＋専用非 root UID/GID＋`tonic::transport::server::Connected` による接続時 **`SO_PEERCRED`（UID/GID）厳格検証**。`mado-router` は `CAP_BPF` の Linux 制約（`init_user_ns` 必須）と非 root `SO_PEERCRED` 隔離を両立するため、コンテナ起動直後のみ `CAP_SETUID` / `CAP_SETGID` と `PR_SET_KEEPCAPS` を用いて `CAP_BPF` + `CAP_NET_ADMIN` + `CAP_NET_RAW` を保持したまま専用非 root UID/GID へ降格し、`CAP_SETUID` / `CAP_SETGID` を即座に破棄してから `/run/mado/agent.sock` へ接続する（`allowPrivilegeEscalation: false` 維持）。
 2. **特権 Agent への攻撃面・依存境界ガードレール（必須不変条件）**:
    - `tonic` は **`default-features = false`（TLS feature 完全無効）** とし、`mado-node-agent` の禁止依存（`mado-tls`, `mado-tunnel`, `quinn`, `h3`, `rustls`）を `cargo tree`（`check-boundaries.sh`）で常時保証する。
    - `max_decoding_message_size`（64 KiB 上限）、`concurrency_limit_per_connection`、per-RPC タイムアウト（既定 2s）を必須とする。
