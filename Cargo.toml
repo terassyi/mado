@@ -22,6 +22,9 @@ edition = "2024"
 license = "Apache-2.0"
 
 [workspace.dependencies]
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+thiserror = "2"
+rstest = "0.25"
 
 [workspace.lints.rust]
 unsafe_code = "deny"
