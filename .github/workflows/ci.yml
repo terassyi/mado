@@ -115,8 +115,8 @@ jobs:
           aqua_version: ${{ env.AQUA_VERSION }}
           aqua_opts: ""
 
-      - name: Expose aqua-installed mold directly on PATH
-        run: dirname "$(aqua which mold)" >> "${GITHUB_PATH}"
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
 
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version --verbose
@@ -153,8 +153,8 @@ jobs:
           aqua_version: ${{ env.AQUA_VERSION }}
           aqua_opts: ""
 
-      - name: Expose aqua-installed mold directly on PATH
-        run: dirname "$(aqua which mold)" >> "${GITHUB_PATH}"
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
 
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version --verbose
@@ -185,8 +185,8 @@ jobs:
           aqua_version: ${{ env.AQUA_VERSION }}
           aqua_opts: ""
 
-      - name: Expose aqua-installed mold directly on PATH
-        run: dirname "$(aqua which mold)" >> "${GITHUB_PATH}"
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
 
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version --verbose

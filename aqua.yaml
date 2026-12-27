@@ -17,5 +17,4 @@ packages:
 - name: casey/just@1.60.0
 - name: nextest-rs/nextest/cargo-nextest@cargo-nextest-0.9.154
 - name: mozilla/sccache@v0.23.0
-- name: rui314/mold@v3.1.0
 - name: koalaman/shellcheck@v0.12.0
