@@ -9,6 +9,7 @@ description: Mado Rust design, simplicity, toolchain, and parallel worktree work
 
 ## 1. Rust 型設計・標準イディオム最優先
 
+- **`pub` は最小限にする（既定は非公開 / `pub(crate)`）**: クレート外へ `pub` 公開するのは、他クレートの本番コードが実際に参照する最小限の契約（型・Trait・関数・エラー・定数）のみとする。「テストから使いたいから `pub`」「念のため `pub`」を禁止し、内部実装は非公開／`pub(crate)`、テスト専用の型・定数・補助は `tests/` または `#[cfg(test)]` へ閉じる。
 - **標準 Trait を最優先で検討する**: 独自の `into_*` / `to_*` / `as_*` などの inherent メソッドを生やす前に、`From` / `TryFrom` / `AsRef` / `Borrow` / `Display` / `FromStr` / `Default` 等の標準 Trait で表現できるか必ず先に検討する（ドメインラッパーへの安易な `Deref` 乱用は避ける）。
 - **フルスペル命名・意図が一意に伝わる命名**: Rust 識別子で独自省略を使わない（例: `ENV` → `ENVIRONMENT_VARIABLE`）。`snapshot` や `to_message` のような曖昧な汎用名・不要な双方向抽象を避け、責務と方向性が型と名前から一意に読めるようにする。
 - **本番コードとテストコードの完全分離（Rust 慣例準拠）**:
