@@ -396,6 +396,9 @@ jobs:
       - name: Run Kani formal verification proofs
         run: just verify-kani
 
+      - name: Verify Cargo.lock was not modified by Kani
+        run: git diff --exit-code Cargo.lock
+
   docker:
     name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
     needs: changes

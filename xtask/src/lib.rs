@@ -127,6 +127,30 @@ pub enum XtaskError {
         failure_status: ProcessFailureStatus,
     },
 
+    /// One or more Kani `cover` properties were not satisfied despite exit
+    /// status 0.
+    #[error(
+        "Kani cover properties not fully satisfied for package `{package_name}`: {satisfied} of {total} satisfied"
+    )]
+    KaniCoverNotSatisfied {
+        /// Validated Cargo package name passed to `cargo kani`.
+        package_name: CargoPackageName,
+        /// Number of satisfied cover properties reported in the summary.
+        satisfied: u64,
+        /// Total number of cover properties reported in the summary.
+        total: u64,
+    },
+
+    /// Kani stdout could not be parsed to verify cover property satisfaction
+    /// (or reported no cover summaries).
+    #[error("invalid Kani verification output for package `{package_name}`: {reason}")]
+    KaniOutputInvalid {
+        /// Validated Cargo package name passed to `cargo kani`.
+        package_name: CargoPackageName,
+        /// Diagnostic reason explaining why cover verification failed closed.
+        reason: String,
+    },
+
     /// Reading or parsing the pinned nightly channel from
     /// `ebpf/rust-toolchain.toml` failed.
     #[error("failed to resolve pinned eBPF Rust toolchain from `{}`: {reason}", path.display())]

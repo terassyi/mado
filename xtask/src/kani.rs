@@ -5,9 +5,10 @@
 
 use std::ffi::OsString;
 use std::fmt;
+use std::io::Write as _;
 use std::num::NonZeroI32;
 use std::path::{Path, PathBuf};
-use std::process::{Command, ExitStatus};
+use std::process::{Command, ExitStatus, Stdio};
 use std::str::FromStr;
 
 use crate::{Result, XtaskError};
@@ -254,6 +255,10 @@ pub trait KaniRunner {
     /// - [`XtaskError::CommandSpawnFailed`] if spawning `cargo` fails.
     /// - [`XtaskError::KaniVerificationFailed`] if `cargo kani` exits with a
     ///   non-zero status or is terminated by a signal.
+    /// - [`XtaskError::KaniCoverNotSatisfied`] if any reported `cover`
+    ///   property is not `SATISFIED`.
+    /// - [`XtaskError::KaniOutputInvalid`] if stdout is invalid UTF-8, a cover
+    ///   summary line is malformed, or no cover summary was reported.
     fn run_kani(&self, specification: &KaniVerificationSpecification) -> Result<()>;
 }
 
@@ -273,24 +278,121 @@ fn build_kani_command(specification: &KaniVerificationSpecification) -> Command 
     command
 }
 
+const COVER_SUMMARY_PREFIX: &str = "** ";
+const COVER_SUMMARY_MARKER: &str = "cover properties satisfied";
+const COVER_SUMMARY_SUFFIX: &str = " cover properties satisfied";
+
+fn strip_ansi_escape_sequences(input: &str) -> String {
+    let mut output = String::with_capacity(input.len());
+    let mut characters = input.chars();
+    while let Some(character) = characters.next() {
+        if character == '\u{1b}' && characters.as_str().starts_with('[') {
+            let _opening_bracket = characters.next();
+            for escaped in characters.by_ref() {
+                if escaped.is_ascii_alphabetic() {
+                    break;
+                }
+            }
+        } else {
+            output.push(character);
+        }
+    }
+    output
+}
+
+/// Validates every Kani cover summary line in `stdout`, failing closed when
+/// any cover property is unsatisfied/unreachable/undetermined, when a summary
+/// line is malformed, or when no cover summary is emitted at all.
+///
+/// Kani 0.69.0 reports cover properties separately and still exits with status
+/// `0` when a `kani::cover!` property is `UNSATISFIABLE` or `UNREACHABLE`.
+fn validate_cover_properties(package_name: &CargoPackageName, stdout: &str) -> Result<()> {
+    let mut cover_summary_count: usize = 0;
+
+    for raw_line in stdout.lines() {
+        let cleaned = strip_ansi_escape_sequences(raw_line);
+        let trimmed = cleaned.trim();
+        if !trimmed.contains(COVER_SUMMARY_MARKER) {
+            continue;
+        }
+
+        let Some(after_prefix) = trimmed.strip_prefix(COVER_SUMMARY_PREFIX) else {
+            return Err(XtaskError::KaniOutputInvalid {
+                package_name: package_name.clone(),
+                reason: format!("malformed cover summary line: `{trimmed}`"),
+            });
+        };
+        let Some((counts, _suffix)) = after_prefix.split_once(COVER_SUMMARY_SUFFIX) else {
+            return Err(XtaskError::KaniOutputInvalid {
+                package_name: package_name.clone(),
+                reason: format!("malformed cover summary line: `{trimmed}`"),
+            });
+        };
+        let Some((satisfied_text, total_text)) = counts.split_once(" of ") else {
+            return Err(XtaskError::KaniOutputInvalid {
+                package_name: package_name.clone(),
+                reason: format!("malformed cover summary counts: `{trimmed}`"),
+            });
+        };
+        let (Ok(satisfied), Ok(total)) = (
+            satisfied_text.trim().parse::<u64>(),
+            total_text.trim().parse::<u64>(),
+        ) else {
+            return Err(XtaskError::KaniOutputInvalid {
+                package_name: package_name.clone(),
+                reason: format!("non-numeric cover summary counts: `{trimmed}`"),
+            });
+        };
+
+        cover_summary_count = cover_summary_count.saturating_add(1);
+        if total == 0 || satisfied != total {
+            return Err(XtaskError::KaniCoverNotSatisfied {
+                package_name: package_name.clone(),
+                satisfied,
+                total,
+            });
+        }
+    }
+
+    if cover_summary_count == 0 {
+        return Err(XtaskError::KaniOutputInvalid {
+            package_name: package_name.clone(),
+            reason: String::from("no Kani cover property summary found in verification output"),
+        });
+    }
+
+    Ok(())
+}
+
 impl KaniRunner for ProcessKaniRunner {
     fn run_kani(&self, specification: &KaniVerificationSpecification) -> Result<()> {
         let mut command = build_kani_command(specification);
+        command.stdout(Stdio::piped()).stderr(Stdio::inherit());
 
-        let exit_status = command
-            .status()
+        let output = command
+            .output()
             .map_err(|source| XtaskError::CommandSpawnFailed {
                 program: String::from(CARGO_PROGRAM),
                 source,
             })?;
 
-        match ProcessFailureStatus::try_from(exit_status) {
-            Ok(failure_status) => Err(XtaskError::KaniVerificationFailed {
+        let _write_result = std::io::stdout().write_all(&output.stdout);
+        let _flush_result = std::io::stdout().flush();
+
+        if let Ok(failure_status) = ProcessFailureStatus::try_from(output.status) {
+            return Err(XtaskError::KaniVerificationFailed {
                 package_name: specification.package_name.clone(),
                 failure_status,
-            }),
-            Err(_success_status) => Ok(()),
+            });
         }
+
+        let stdout = std::str::from_utf8(&output.stdout).map_err(|source| {
+            XtaskError::KaniOutputInvalid {
+                package_name: specification.package_name.clone(),
+                reason: format!("stdout is not valid UTF-8: {source}"),
+            }
+        })?;
+        validate_cover_properties(&specification.package_name, stdout)
     }
 }
 
@@ -328,6 +430,10 @@ pub fn verify_kani_with_runner<Runner: KaniRunner>(
 /// - [`XtaskError::CommandSpawnFailed`] if spawning `cargo` fails.
 /// - [`XtaskError::KaniVerificationFailed`] if `cargo kani` exits with a
 ///   non-zero status or is terminated by a signal.
+/// - [`XtaskError::KaniCoverNotSatisfied`] if any reported `cover` property is
+///   not `SATISFIED`.
+/// - [`XtaskError::KaniOutputInvalid`] if stdout is invalid UTF-8, a cover
+///   summary line is malformed, or no cover summary was reported.
 pub fn verify_kani(workspace_root: &Path) -> Result<()> {
     verify_kani_with_runner(workspace_root, &ProcessKaniRunner)
 }
@@ -364,6 +470,107 @@ mod tests {
                 environments.contains(&(OsStr::new(variable), None)),
                 "expected `{variable}` to be removed from child environment"
             );
+        }
+    }
+
+    #[test]
+    fn validate_cover_properties_accepts_satisfied_kani_summary() {
+        let package_name =
+            CargoPackageName::try_from("mado-ebpf-common").expect("default package must be valid");
+        let output = "\
+SUMMARY:
+ ** 1 of 3 failed
+VERIFICATION:- SUCCESSFUL (encountered one or more panics as expected)
+
+SUMMARY:
+ ** 0 of 2 failed
+
+ ** 1 of 1 cover properties satisfied
+
+VERIFICATION:- SUCCESSFUL
+Manual Harness Summary:
+Complete - 2 successfully verified harnesses, 0 failures, 2 total.
+";
+
+        assert!(validate_cover_properties(&package_name, output).is_ok());
+    }
+
+    #[test]
+    fn validate_cover_properties_strips_ansi_sequences() {
+        let package_name =
+            CargoPackageName::try_from("mado-ebpf-common").expect("default package must be valid");
+        let output = "\u{1b}[1m ** 1 of 1 cover properties satisfied\u{1b}[0m\n";
+
+        assert!(validate_cover_properties(&package_name, output).is_ok());
+    }
+
+    #[test]
+    fn validate_cover_properties_rejects_unreachable_unsatisfiable_and_partial_covers() {
+        let package_name =
+            CargoPackageName::try_from("mado-ebpf-common").expect("default package must be valid");
+        let cases = [
+            (
+                " ** 0 of 1 cover properties satisfied (1 unreachable)\n",
+                0,
+                1,
+            ),
+            (
+                " ** 0 of 1 cover properties satisfied (1 unsatisfiable)\n",
+                0,
+                1,
+            ),
+            (
+                " ** 0 of 1 cover properties satisfied (1 undetermined)\n",
+                0,
+                1,
+            ),
+            (
+                " ** 1 of 2 cover properties satisfied (1 unreachable)\n",
+                1,
+                2,
+            ),
+            (
+                " ** 1 of 1 cover properties satisfied\n ** 0 of 1 cover properties satisfied (1 unreachable)\n",
+                0,
+                1,
+            ),
+        ];
+
+        for (output, expected_satisfied, expected_total) in cases {
+            let error = validate_cover_properties(&package_name, output)
+                .expect_err("unsatisfied cover summary must fail closed");
+            assert!(matches!(
+                error,
+                XtaskError::KaniCoverNotSatisfied {
+                    ref package_name,
+                    satisfied,
+                    total,
+                } if package_name.as_ref() == "mado-ebpf-common"
+                    && satisfied == expected_satisfied
+                    && total == expected_total
+            ));
+        }
+    }
+
+    #[test]
+    fn validate_cover_properties_rejects_missing_or_malformed_summaries() {
+        let package_name =
+            CargoPackageName::try_from("mado-ebpf-common").expect("default package must be valid");
+        let cases = [
+            "VERIFICATION:- SUCCESSFUL\n",
+            " ** x of 1 cover properties satisfied\n",
+            "1 of 1 cover properties satisfied\n",
+            " ** 1 cover properties satisfied\n",
+        ];
+
+        for output in cases {
+            let error = validate_cover_properties(&package_name, output)
+                .expect_err("missing or malformed cover summary must fail closed");
+            assert!(matches!(
+                error,
+                XtaskError::KaniOutputInvalid { ref package_name, .. }
+                    if package_name.as_ref() == "mado-ebpf-common"
+            ));
         }
     }
 }
