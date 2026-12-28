@@ -56,7 +56,7 @@ description: >-
      2. Typestate applied thoroughly to state transitions, builders, and handshakes (transitions consume self; ZST markers).
      3. Clear separation of pure core vs I/O/OS boundary Traits (static dispatch default; Arc<dyn Trait> only when dynamic dispatch is required).
      4. Compile-time guardrails (private constructors, sealed traits, Two-Trait marker pattern, associated-const typed lookup) and standard-trait-first API design (always prefer standard traits such as `From`, `TryFrom`, `AsRef`, `Borrow`, `Display`, `FromStr`, `Default` over redundant inherent `into_*`/`to_*`/`as_*` methods; do not abuse `Deref` on domain wrappers).
-     5. Granular 1:1 thiserror error enums with context enums and Result<T> aliases; minimal visibility (pub(crate) default); full-spell Rust identifiers without ad-hoc abbreviations (see code-style.md §7).
+     5. Granular 1:1 thiserror error enums with context enums and Result<T> aliases; minimal visibility (pub(crate) default, and zero unauthorized `pub` drift beyond the approved Gate A contract when provided); full-spell Rust identifiers without ad-hoc abbreviations (see code-style.md §7).
      6. Public docs (# Errors / runnable doctest expectations) accurately express preconditions/postconditions.
 
      Return strictly:
