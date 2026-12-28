@@ -14,8 +14,8 @@ use std::fs;
 use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 
-use common::{AyaTestBackend, EthernetTestFrame, LoadedTestClassifier, TestRunError};
-use mado_bpf_loader::{BpfLoaderError, EbpfObjectBytes, ProgramName, TcxVerdict};
+use common::{AyaTestBackend, EthernetTestFrame, LoadedTestClassifier, TcxVerdict, TestRunError};
+use mado_bpf_loader::{BpfLoaderError, EbpfObjectBytes, ProgramName};
 use rstest::rstest;
 
 const SMOKE_TCX_PROGRAM_NAME: &str = "mado_router_tcx_smoke";
