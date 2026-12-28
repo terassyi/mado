@@ -1,0 +1,351 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  AQUA_VERSION: v2.64.0
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  changes:
+    name: Detect Changed Paths
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+      docker: ${{ steps.filter.outputs.docker }}
+      ci: ${{ steps.filter.outputs.ci }}
+    steps:
+      - name: Checkout repository
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Filter changed paths
+        id: filter
+        if: github.event_name == 'pull_request'
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        with:
+          filters: |
+            rust:
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'clippy.toml'
+              - 'rust-toolchain.toml'
+              - 'justfile'
+              - '.cargo/**'
+              - 'ebpf-common/**'
+              - 'proto/**'
+              - 'crd/**'
+              - 'tls/**'
+              - 'tunnel/**'
+              - 'bpf-loader/**'
+              - 'node-agent/**'
+              - 'router/**'
+              - 'gateway/**'
+              - 'controller/**'
+              - 'ctl/**'
+              - 'xtask/**'
+              - '.agents/skills/mado-verify/**'
+              - '.github/workflows/ci.yml'
+              - 'aqua.yaml'
+              - 'aqua-checksums.json'
+            docker:
+              - 'Dockerfile'
+              - '.dockerignore'
+              - 'Cargo.toml'
+              - '**/Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'ebpf-common/**'
+              - 'proto/**'
+              - 'crd/**'
+              - 'tls/**'
+              - 'tunnel/**'
+              - 'bpf-loader/**'
+              - 'node-agent/**'
+              - 'router/**'
+              - 'gateway/**'
+              - 'controller/**'
+              - 'ctl/**'
+              - '.github/workflows/ci.yml'
+            ci:
+              - '.github/workflows/**'
+              - '.pinact.yaml'
+              - 'aqua.yaml'
+              - 'aqua-checksums.json'
+              - 'justfile'
+              - 'rust-toolchain.toml'
+              - 'Dockerfile'
+              - '.agents/skills/mado-verify/scripts/**'
+
+  ci-lint:
+    name: CI, Pinact & Shell Lint
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.ci == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Run CI lint suite (pinact --verify, actionlint, shellcheck)
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: just ci-lint
+
+  lint-and-boundaries:
+    name: Format, Boundaries, Clippy & Rustdoc
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: lint
+
+      - name: Check formatting
+        run: just format-check
+
+      - name: Check 5-binary Cargo dependency boundaries
+        run: just check-boundaries
+
+      - name: Run Clippy (default features)
+        run: just lint-default
+
+      - name: Build Rustdoc (default features)
+        run: just doc-default
+
+  test:
+    name: Workspace Tests & Doctests
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: test
+
+      - name: Run unit & integration tests (cargo-nextest)
+        run: just test
+
+      - name: Run workspace doctests
+        run: just test-doc-default
+
+  fips:
+    name: FIPS 140-3 (aws-lc-fips) Check & Tests
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: fips
+
+      - name: Run Clippy (--all-features)
+        run: just lint-all-features
+
+      - name: Build Rustdoc (--all-features)
+        run: just doc-all-features
+
+      - name: Run mado-tls FIPS tests (cargo-nextest)
+        run: just test-fips
+
+      - name: Run mado-tls FIPS doctests
+        run: just test-doc-fips
+
+  docker:
+    name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.docker == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Warm shared chef toolchain stage
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: chef
+          push: false
+          cache-from: type=gha,scope=docker-chef
+          cache-to: type=gha,scope=docker-chef,mode=max
+
+      - name: Build mado-node-agent target image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: mado-node-agent
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-node-agent
+          cache-to: type=gha,scope=docker-mado-node-agent,mode=max
+
+      - name: Build mado-router target image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: mado-router
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-router
+          cache-to: type=gha,scope=docker-mado-router,mode=max
+
+      - name: Build mado-gateway target image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: mado-gateway
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-gateway
+          cache-to: type=gha,scope=docker-mado-gateway,mode=max
+
+      - name: Build mado-controller target image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: mado-controller
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-mado-controller
+          cache-to: type=gha,scope=docker-mado-controller,mode=max
+
+      - name: Build madoctl target image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: madoctl
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-madoctl
+          cache-to: type=gha,scope=docker-madoctl,mode=max
+
+      - name: Verify FIPS 140-3 (aws-lc-fips) build inside container toolchain
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: fips-toolchain-check
+          push: false
+          cache-from: |
+            type=gha,scope=docker-chef
+            type=gha,scope=docker-fips-toolchain-check
+          cache-to: type=gha,scope=docker-fips-toolchain-check,mode=max
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - changes
+      - ci-lint
+      - lint-and-boundaries
+      - test
+      - fips
+      - docker
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify all required CI jobs succeeded or were skipped intentionally
+        env:
+          RESULT_CHANGES: ${{ needs.changes.result }}
+          RESULT_CI_LINT: ${{ needs.ci-lint.result }}
+          RESULT_LINT: ${{ needs.lint-and-boundaries.result }}
+          RESULT_TEST: ${{ needs.test.result }}
+          RESULT_FIPS: ${{ needs.fips.result }}
+          RESULT_DOCKER: ${{ needs.docker.result }}
+        run: |
+          set -euo pipefail
+          if [ "${RESULT_CHANGES}" != "success" ]; then
+            echo "changes job did not succeed: ${RESULT_CHANGES}" >&2
+            exit 1
+          fi
+          for pair in \
+            "ci-lint:${RESULT_CI_LINT}" \
+            "lint-and-boundaries:${RESULT_LINT}" \
+            "test:${RESULT_TEST}" \
+            "fips:${RESULT_FIPS}" \
+            "docker:${RESULT_DOCKER}"; do
+            job="${pair%%:*}"
+            result="${pair#*:}"
+            if [ "${result}" != "success" ] && [ "${result}" != "skipped" ]; then
+              echo "job ${job} did not succeed: ${result}" >&2
+              exit 1
+            fi
+          done
+          echo "All CI checks passed."
