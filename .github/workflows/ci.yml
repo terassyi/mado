@@ -30,6 +30,7 @@ jobs:
       rust: ${{ steps.filter.outputs.rust }}
       ebpf: ${{ steps.filter.outputs.ebpf }}
       formal_kani: ${{ steps.filter.outputs.formal_kani }}
+      formal_tla: ${{ steps.filter.outputs.formal_tla }}
       docker: ${{ steps.filter.outputs.docker }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -80,6 +81,19 @@ jobs:
             formal_kani:
               - 'ebpf-common/**'
               - 'formal/kani-bundle.sha256'
+              - 'xtask/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'justfile'
+              - 'aqua.yaml'
+              - 'aqua-checksums.json'
+              - '.github/workflows/ci.yml'
+            formal_tla:
+              - 'formal/Dockerfile.tla'
+              - 'formal/tla2tools.sha256'
+              - 'formal/smoke/**'
               - 'xtask/**'
               - 'Cargo.toml'
               - 'Cargo.lock'
@@ -399,6 +413,30 @@ jobs:
       - name: Verify Cargo.lock was not modified by Kani
         run: git diff --exit-code Cargo.lock
 
+  formal-tla:
+    name: TLA+ Formal Verification (Smoke Model)
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.formal_tla == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Run TLA+ smoke model checks in pinned container
+        run: just verify-tla
+
   docker:
     name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
     needs: changes
@@ -496,6 +534,7 @@ jobs:
       - fips
       - ebpf-l2a
       - formal-kani
+      - formal-tla
       - docker
     if: always()
     runs-on: ubuntu-24.04
@@ -509,6 +548,7 @@ jobs:
           RESULT_FIPS: ${{ needs.fips.result }}
           RESULT_EBPF_L2A: ${{ needs.ebpf-l2a.result }}
           RESULT_FORMAL_KANI: ${{ needs.formal-kani.result }}
+          RESULT_FORMAL_TLA: ${{ needs.formal-tla.result }}
           RESULT_DOCKER: ${{ needs.docker.result }}
         run: |
           set -euo pipefail
@@ -523,6 +563,7 @@ jobs:
             "fips:${RESULT_FIPS}" \
             "ebpf-l2a:${RESULT_EBPF_L2A}" \
             "formal-kani:${RESULT_FORMAL_KANI}" \
+            "formal-tla:${RESULT_FORMAL_TLA}" \
             "docker:${RESULT_DOCKER}"; do
             job="${pair%%:*}"
             result="${pair#*:}"
