@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use xtask::{XtaskCommand, build_ebpf, parse_command};
+use xtask::{XtaskCommand, build_ebpf, parse_command, verify_kani};
 
 fn main() -> ExitCode {
     let Some(workspace_root) = Path::new(env!("CARGO_MANIFEST_DIR")).parent() else {
@@ -31,6 +31,13 @@ fn main() -> ExitCode {
                 println!("{}", artifact_path.display());
                 ExitCode::SUCCESS
             }
+            Err(error) => {
+                eprintln!("xtask error: {error}");
+                ExitCode::FAILURE
+            }
+        },
+        XtaskCommand::VerifyKani => match verify_kani(workspace_root) {
+            Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("xtask error: {error}");
                 ExitCode::FAILURE
