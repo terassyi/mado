@@ -222,7 +222,7 @@ impl ClassifierTestBackend for AyaTestBackend {
         let result = classifier
             .test_run(options)
             .map_err(|error| TestRunError::TestRunFailed {
-                reason: error.to_string(),
+                reason: format!("{error:?}"),
             })?;
 
         let buffer_capacity = output_buffer.len();
