@@ -286,9 +286,7 @@ fn process_failure_status_display_describes_signal_termination() {
 #[rstest]
 #[case::absolute_workspace_root("/workspace/mado")]
 #[case::relative_workspace_root("mado")]
-fn kani_verification_specification_builds_locked_package_arguments(
-    #[case] workspace_root_text: &str,
-) {
+fn kani_verification_specification_builds_package_arguments(#[case] workspace_root_text: &str) {
     let workspace_root = Path::new(workspace_root_text);
     let package_name = CargoPackageName::try_from("mado-ebpf-common")
         .expect("mado-ebpf-common is a valid package name");
@@ -302,20 +300,20 @@ fn kani_verification_specification_builds_locked_package_arguments(
 
     let expected_arguments = vec![
         OsString::from("kani"),
-        OsString::from("--locked"),
         OsString::from("-p"),
         OsString::from("mado-ebpf-common"),
     ];
     let arguments = specification.cargo_kani_arguments();
-    assert_eq!(arguments.len(), 4);
+    assert_eq!(arguments.len(), 3);
     assert_eq!(arguments, expected_arguments);
-    assert!(arguments.iter().any(|argument| argument == "--locked"));
+    // Kani 0.69.0's CargoCommonArgs parser rejects `--locked` (exit code 2).
+    assert!(!arguments.iter().any(|argument| argument == "--locked"));
 }
 
 // spec: docs/development/testing.md §3.5
 // spec: architecture.md §1
 #[test]
-fn verify_kani_with_runner_invokes_locked_ebpf_common_specification_once() {
+fn verify_kani_with_runner_invokes_ebpf_common_specification_once() {
     let workspace_root = Path::new("/workspace/mado");
     let runner = RecordingKaniRunner::new(FakeKaniOutcome::Success);
 
@@ -337,7 +335,6 @@ fn verify_kani_with_runner_invokes_locked_ebpf_common_specification_once() {
         specification.cargo_kani_arguments(),
         vec![
             OsString::from("kani"),
-            OsString::from("--locked"),
             OsString::from("-p"),
             OsString::from("mado-ebpf-common"),
         ]

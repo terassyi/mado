@@ -213,7 +213,6 @@ impl KaniVerificationSpecification {
     ///     specification.cargo_kani_arguments(),
     ///     vec![
     ///         OsString::from("kani"),
-    ///         OsString::from("--locked"),
     ///         OsString::from("-p"),
     ///         OsString::from("mado-ebpf-common"),
     ///     ]
@@ -229,12 +228,16 @@ impl KaniVerificationSpecification {
     }
 
     /// Returns the exact argument vector passed to `cargo`:
-    /// `["kani", "--locked", "-p", <package_name>]`.
+    /// `["kani", "-p", <package_name>]`.
+    ///
+    /// `--locked` is intentionally omitted because `cargo-kani` 0.69.0's
+    /// `CargoCommonArgs` parser rejects `--locked` (exit code 2); `just
+    /// verify-kani` enforces `--locked` when compiling `xtask`, and `Cargo.lock`
+    /// is verified by the workspace CI checks.
     #[must_use]
     pub fn cargo_kani_arguments(&self) -> Vec<OsString> {
         vec![
             OsString::from("kani"),
-            OsString::from("--locked"),
             OsString::from("-p"),
             OsString::from(self.package_name.as_ref()),
         ]
@@ -254,7 +257,7 @@ pub trait KaniRunner {
     fn run_kani(&self, specification: &KaniVerificationSpecification) -> Result<()>;
 }
 
-/// Production [`KaniRunner`] invoking `cargo kani --locked -p <package>` with
+/// Production [`KaniRunner`] invoking `cargo kani -p <package>` with
 /// host toolchain and `RUSTFLAGS` environment overrides removed so Kani's
 /// bundled toolchain is not disrupted by parent `cargo` invocations.
 #[derive(Debug, Default, Clone, Copy)]
@@ -310,7 +313,7 @@ pub fn verify_kani_with_runner<Runner: KaniRunner>(
 }
 
 /// Runs Kani formal verification proofs for `mado-ebpf-common` using
-/// `cargo kani --locked -p mado-ebpf-common`
+/// `cargo kani -p mado-ebpf-common`
 /// (`spec: docs/development/testing.md §3.5`,
 /// `docs/development/roadmap.md §2, §4`).
 ///
@@ -350,7 +353,6 @@ mod tests {
             command.get_args().collect::<Vec<_>>(),
             vec![
                 OsStr::new("kani"),
-                OsStr::new("--locked"),
                 OsStr::new("-p"),
                 OsStr::new("mado-ebpf-common"),
             ]
