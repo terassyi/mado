@@ -52,26 +52,30 @@ fn read_prebuilt_ebpf_object() -> std::result::Result<Vec<u8>, String> {
     })
 }
 
-fn minimum_ethernet_header_frame() -> Vec<u8> {
+fn minimum_ipv4_ethernet_frame() -> Vec<u8> {
+    // 14-byte Ethernet header + minimal 20-byte IPv4 header = 34 bytes total.
+    // Recent Linux kernels reject frames claiming EtherType IPv4 (0x0800) with
+    // fewer than 20 bytes of IPv4 header in `bpf_prog_test_run_skb`.
     vec![
         0x02, 0x00, 0x00, 0x00, 0x00, 0x02, // Destination MAC
         0x02, 0x00, 0x00, 0x00, 0x00, 0x01, // Source MAC
         0x08, 0x00, // EtherType: IPv4
+        0x45, 0x00, 0x00, 0x14, 0x00, 0x01, 0x00, 0x00, 0x40, 0x01, 0x00, 0x00, 10, 244, 0, 10,
+        198, 51, 100, 42,
     ]
 }
 
 fn ipv4_tcp_ethernet_frame() -> Vec<u8> {
-    let mut frame = minimum_ethernet_header_frame();
-    // Minimal 20-byte IPv4 header + 20-byte TCP header = 54 bytes total.
-    frame.extend_from_slice(&[
+    // 14-byte Ethernet header + 20-byte IPv4 header + 20-byte TCP header = 54 bytes total.
+    vec![
+        0x02, 0x00, 0x00, 0x00, 0x00, 0x02, // Destination MAC
+        0x02, 0x00, 0x00, 0x00, 0x00, 0x01, // Source MAC
+        0x08, 0x00, // EtherType: IPv4
         0x45, 0x00, 0x00, 0x28, 0x00, 0x01, 0x00, 0x00, 0x40, 0x06, 0x00, 0x00, 10, 244, 0, 10,
-        198, 51, 100, 42,
-    ]);
-    frame.extend_from_slice(&[
+        198, 51, 100, 42, // IPv4 header
         0xc3, 0x50, 0x01, 0xbb, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x50, 0x02, 0xfa,
-        0xf0, 0x00, 0x00, 0x00, 0x00,
-    ]);
-    frame
+        0xf0, 0x00, 0x00, 0x00, 0x00, // TCP header
+    ]
 }
 
 fn ipv6_udp_ethernet_frame() -> Vec<u8> {
@@ -94,8 +98,8 @@ fn ipv6_udp_ethernet_frame() -> Vec<u8> {
 
 // spec: architecture.md §1, spec: datapath.md §1
 #[rstest]
-#[case::minimum_ethernet_header_single_run(minimum_ethernet_header_frame(), 1)]
-#[case::minimum_ethernet_header_repeated_run(minimum_ethernet_header_frame(), 4)]
+#[case::minimum_ipv4_frame_single_run(minimum_ipv4_ethernet_frame(), 1)]
+#[case::minimum_ipv4_frame_repeated_run(minimum_ipv4_ethernet_frame(), 4)]
 #[case::ipv4_tcp_frame_single_run(ipv4_tcp_ethernet_frame(), 1)]
 #[case::ipv4_tcp_frame_repeated_run(ipv4_tcp_ethernet_frame(), 4)]
 #[case::ipv6_udp_frame_single_run(ipv6_udp_ethernet_frame(), 1)]
