@@ -11,7 +11,7 @@ Mado の全ステップは **Red → Green → Refactor** の厳格 TDD で進�
 
 | 層 | 対象 | ツール / 方式 | 実行タイミング |
 |---|---|---|---|
-| **L0 形式証明** | 分散プロトコル / ABI・認可不変条件 | **TLA+（or Quint）** ＋ **Kani** | モデル／契約変更時・PR 毎 |
+| **L0 形式証明** | 分散プロトコル / ABI・認可不変条件 | **TLA+**（v1.7.4 固定コンテナ）＋ **Kani** | モデル／契約変更時・PR 毎 |
 | **L1 単体** | `proto`・純粋ロジック・状態遷移・typestate | **`rstest`（テーブルドリブン）** ＋ `proptest` | 常時（1〜2 秒） |
 | **L2A eBPF 単体** | `aya-ebpf` 各プログラム | **`rstest` × `BPF_PROG_TEST_RUN`**（Linux >= 6.7） | PR 毎（数秒） |
 | **L2B K8s API 単体** | Controller / CEL・AdmissionPolicy / CSR / Watch | **`setup-envtest`**（実 `kube-apiserver`+`etcd`）× `kube-rs` | PR 毎（十数秒） |
@@ -42,7 +42,11 @@ Mado の全ステップは **Red → Green → Refactor** の厳格 TDD で進�
    - 統合テストで固定 `sleep` を極力使わず、同期バリア・通知チャネル・タイムアウト付きポーリングを用いる。
    - 時刻・乱数に依存するロジックは境界 Trait 経由で Fake を注入し、決定的にテストする。
 5. **形式検証（L0）**
-   - `ebpf-common` の `#[repr(C)]` ABI 型はサイズ・アライメント・パディング不変条件（32B `PtSessionVal` 等）を Kani で証明する。
+   - `ebpf-common` の `#[repr(C)]` ABI 型はサイズ・アライメント・パディング不変条件（`RouterFlowEntry` 等；`PtSessionVal` は ADR 0008 により v0.2+ 延期）を Kani で証明する。
+   - **TLA+ 実行・判定契約（`v1.7.4` 固定コンテナ）**:
+     - モデル検査は **TLA+**（`tlaplus/tlaplus` `v1.7.4` `tla2tools.jar`）に確定し、SHA-256 を `formal/tla2tools.sha256` に固定したうえで `formal/Dockerfile.tla`（digest 固定ベースイメージ、`USER 65532:65532`）のみで実行する。ホストおよび CI へ JVM を直接インストールしてはならない。
+     - コンテナ実行時は `--rm`・`--read-only`・`--tmpfs /tmp:rw,noexec,nosuid,size=64m`・`-v <abs_formal_dir>:/formal:ro`・`-workers 1 -cleanup -checkpoint 0 -metadir /tmp/tlc-{pass,fail}` を必須とする（終端状態で明示的に stutter させ、`-deadlock` を付けない）。`workspace_root` は `:` を含まない絶対パスのみ許可し、モジュール／設定ファイル名は `/`・`\`・`..`・`.` 単体・先頭 `-`・空白・制御文字を拒否する（Fail-Close）。
+     - **Fail-Close 判定**: 正常系は終了コード `0` のみ合格とする。意図的な safety invariant 違反確認は、終了コード `12` **かつ** 単一出力ストリーム（`stdout` または `stderr`）内の単独行完全一致 `Error: Invariant <name> is violated.` を必須とし、終了コード `0`（vacuous pass）・その他の終了コード／シグナル・部分一致／ストリーム跨ぎ一致はすべて失敗とする。
    - 壊れた不変条件が確実に Red になることを確認してから証明を確定する。
 
 ---

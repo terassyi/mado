@@ -108,7 +108,7 @@ Mado の全クレート（ユーザー空間・`no_std` 共通 ABI・`aya-ebpf`�
 
 - **配置**:
   - 単体テスト（L1）: 対象モジュール内 `#[cfg(test)] mod tests` またはクレート配下 `tests/`
-  - 形式検証（L0）: Kani は `#[cfg(kani)]` モジュール内の `#[kani::proof]`、TLA+/Quint は `formal/`
+  - 形式検証（L0）: Kani は `#[cfg(kani)]` モジュール内の `#[kani::proof]`、TLA+ は `formal/`
   - eBPF 単体（L2A）: `rstest` × `BPF_PROG_TEST_RUN`
   - K8s API 単体（L2B）: `setup-envtest` × `kube-rs`
   - E2E（L3A/L3B）: `tests/netns-e2e/`・`tests/k8s-e2e/`
