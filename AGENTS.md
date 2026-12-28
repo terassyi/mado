@@ -57,8 +57,8 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 ## 5. 開発ワークフロー（厳格 TDD）
 
 - [docs/development/roadmap.md](docs/development/roadmap.md) のマイルストーン（M0〜M7）とステップ単位で進める。
-- 各ステップは **ゲート A（外部仕様カード事前レビュー）→ Red（別サブエージェント）→ Green（別サブエージェント・テスト編集禁止）→ Refactor → ゲート B（3 観点独立レビュー）→ 最終確認** で進める（詳細: [docs/development/agent-workflow.md](docs/development/agent-workflow.md)）。
-- **セッション単位 & エスカレーション**: 原則 1 ステップ＝1 セッション / 1 PR（スタックド PR）。同一エラー / `BLOCK` 2 回連続・仕様曖昧/矛盾・破壊的変更・新規 `unsafe`/権限境界変更・新規外部クレート追加は必ず停止して人間に確認する。
+- 各ステップは **フェーズ 1（司令塔セッション・人間同期のゲート A：外部仕様カード＋Goal 契約合意＆専用 worktree 作成）→ フェーズ 2（専用 worktree での `/goal` 自律実行：Red → Green → テスト無改変確認 & 全検証 → ゲート B 3 観点独立レビュー → 完了証跡レポート、commit/push なし）→ フェーズ 3（人間最終確認後 commit / push / PR）** で進める（詳細: [docs/development/agent-workflow.md](docs/development/agent-workflow.md)）。
+- **セッション単位 & エスカレーション**: 原則 1 小ステップ＝1 worktree / 1 PR（スタックド PR）。ゲート A 契約からの逸脱・同一エラー / `BLOCK` 2 回連続・仕様曖昧/矛盾・破壊的変更・新規 `unsafe`/権限境界変更・新規外部クレート追加は `/goal` ループ中であっても必ず `BLOCKED` 停止して人間に確認する。
 - **仕様トレーサビリティ**: 重要な不変条件には `spec: <file>.md §X.Y` 参照タグを残す。
 - **関数型プログラミング・型安全・typestate 徹底**: 可能な限りすべての状態遷移・ビルダー・ハンドシェイクに typestate を使い、I/O・OS 境界には最初から Mockable Trait（静的ディスパッチ既定、動的差し替え時のみ `Arc<dyn Trait>`）を切る。
 - **仕様・設計の曖昧さは独断で仮定しない**: 不明点や新規外部クレート追加があれば必ず立ち止まって確認すること。
@@ -76,7 +76,8 @@ Mado は、オンプレミス自社大規模ベアメタル Kubernetes マルチ
 
 必要に応じて以下の `.agents/skills/` を活用する。
 
-- `mado-tdd-step`: ロードマップの 1 ステップをゲート A → Red → Green → Refactor → ゲート B で進める手順
+- `mado-tdd-step`: 司令塔セッション側でロードマップの 1 ステップを粒度分割・ゲート A 合意・worktree 準備・`/goal` ハンドオフ・最終確認まで進める手順
+- `mado-goal-execute`: 専用 worktree の `/goal` セッション内で合意済み Goal 契約に基づき Red → Green → テスト無改変検証 & 全検証 → ゲート B PASS まで自律完遂する実行スキル
 - `mado-spec-review`: 変更対象領域の `docs/spec/*.md` 必須不変条件チェックリスト
 - `mado-review`: 型定義・関数外部仕様・ガードレール重視のセルフレビュー / PR レビュー手順
 - `mado-orchestrate-review`: 仕様検証・外部仕様・技術的妥当性の 3 観点で独立サブエージェント並列レビューを行う手順
