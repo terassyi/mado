@@ -28,6 +28,7 @@ jobs:
       pull-requests: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      ebpf: ${{ steps.filter.outputs.ebpf }}
       docker: ${{ steps.filter.outputs.docker }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -49,6 +50,7 @@ jobs:
               - 'justfile'
               - '.cargo/**'
               - 'ebpf-common/**'
+              - 'ebpf/**'
               - 'proto/**'
               - 'crd/**'
               - 'tls/**'
@@ -64,6 +66,16 @@ jobs:
               - '.github/workflows/ci.yml'
               - 'aqua.yaml'
               - 'aqua-checksums.json'
+            ebpf:
+              - 'ebpf/**'
+              - 'bpf-loader/**'
+              - 'xtask/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'justfile'
+              - '.github/workflows/ci.yml'
             docker:
               - 'Dockerfile'
               - '.dockerignore'
@@ -222,6 +234,73 @@ jobs:
       - name: Run mado-tls FIPS doctests
         run: just test-doc-fips
 
+  ebpf-l2a:
+    name: eBPF AOT Build & Privileged L2A (BPF_PROG_TEST_RUN)
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.ebpf == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install mold linker and zstd
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold zstd
+
+      - name: Install pinned stable and eBPF nightly Rust toolchains
+        run: |
+          rustup toolchain install --no-self-update
+          (cd ebpf && rustup toolchain install --no-self-update)
+          rustc --version --verbose
+          (cd ebpf && rustc --version --verbose)
+
+      - name: Install pinned bpf-linker (v0.13.0) with SHA-256 verification
+        env:
+          BPF_LINKER_VERSION: v0.13.0
+          BPF_LINKER_SHA256: 0e9b2b30f68898177f1cb6f0ecbfa909a82479473a49a0ef66529fd088e3e410
+        run: |
+          set -euo pipefail
+          tmpdir="$(mktemp -d)"
+          trap 'rm -rf "${tmpdir}"' EXIT
+          archive="${tmpdir}/bpf-linker-x86_64-unknown-linux-musl.tar.zst"
+          curl -fsSL \
+            "https://github.com/aya-rs/bpf-linker/releases/download/${BPF_LINKER_VERSION}/bpf-linker-x86_64-unknown-linux-musl.tar.zst" \
+            -o "${archive}"
+          printf '%s  %s\n' "${BPF_LINKER_SHA256}" "${archive}" | sha256sum -c -
+          tar -I zstd -xf "${archive}" -C "${tmpdir}"
+          binary_path="$(find "${tmpdir}" -type f -name bpf-linker | head -n 1)"
+          if [ -z "${binary_path}" ]; then
+            echo "error: bpf-linker binary not found in downloaded archive" >&2
+            exit 1
+          fi
+          mkdir -p "${HOME}/.cargo/bin"
+          install -m 0755 "${binary_path}" "${HOME}/.cargo/bin/bpf-linker"
+          bpf-linker --version
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ebpf-l2a
+
+      - name: Check ebpf crate formatting
+        run: cargo fmt --manifest-path ebpf/Cargo.toml -- --check
+
+      - name: Build mado-ebpf AOT ELF artifact
+        run: cargo xtask build-ebpf
+
+      - name: Compile and run privileged L2A BPF_PROG_TEST_RUN binary
+        run: |
+          set -euo pipefail
+          test_binary="$(
+            cargo test -p mado-bpf-loader --test l2a_bpf_prog_test_run --locked --no-run --message-format=json \
+              | jq -r 'select(.reason == "compiler-artifact" and .target.name == "l2a_bpf_prog_test_run" and .executable != null) | .executable' \
+              | tail -n 1
+          )"
+          if [ -z "${test_binary}" ] || [ ! -x "${test_binary}" ]; then
+            echo "error: failed to locate compiled l2a_bpf_prog_test_run binary" >&2
+            exit 1
+          fi
+          sudo --preserve-env=MADO_EBPF_OBJECT_PATH "${test_binary}" --ignored
+
   docker:
     name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
     needs: changes
@@ -317,6 +396,7 @@ jobs:
       - lint-and-boundaries
       - test
       - fips
+      - ebpf-l2a
       - docker
     if: always()
     runs-on: ubuntu-24.04
@@ -328,6 +408,7 @@ jobs:
           RESULT_LINT: ${{ needs.lint-and-boundaries.result }}
           RESULT_TEST: ${{ needs.test.result }}
           RESULT_FIPS: ${{ needs.fips.result }}
+          RESULT_EBPF_L2A: ${{ needs.ebpf-l2a.result }}
           RESULT_DOCKER: ${{ needs.docker.result }}
         run: |
           set -euo pipefail
@@ -340,6 +421,7 @@ jobs:
             "lint-and-boundaries:${RESULT_LINT}" \
             "test:${RESULT_TEST}" \
             "fips:${RESULT_FIPS}" \
+            "ebpf-l2a:${RESULT_EBPF_L2A}" \
             "docker:${RESULT_DOCKER}"; do
             job="${pair%%:*}"
             result="${pair#*:}"

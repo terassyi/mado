@@ -5,6 +5,7 @@
 .agents/
 .claude/
 .cache/
+ebpf/
 docs/
 **/*.md
 aqua.yaml
