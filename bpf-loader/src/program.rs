@@ -1,10 +1,9 @@
-//! Validated eBPF ELF object loading and TCX classifier primitives
-//! (`spec: architecture.md §1`, `spec: architecture.md §2`,
+//! Validated eBPF ELF object loading and `SCHED_CLS` / TCX classifier
+//! primitives (`spec: architecture.md §1`, `spec: architecture.md §2`,
 //! `spec: datapath.md §1`).
 //!
-//! All boundary inputs (ELF object bytes, ELF symbol names, and kernel TCX
-//! verdicts) are parsed into validated types fail-closed before touching kernel
-//! BPF syscalls.
+//! All boundary inputs (ELF object bytes and ELF symbol names) are parsed into
+//! validated types fail-closed before touching kernel BPF syscalls.
 
 use std::borrow::Borrow;
 use std::fmt;
@@ -12,104 +11,6 @@ use std::str::FromStr;
 
 use aya::Ebpf;
 use aya::programs::{ProgramError, SchedClassifier};
-
-const TCX_ACTION_NEXT_SIGNED: i32 = -1;
-const TCX_ACTION_NEXT_UNSIGNED: u32 = u32::MAX;
-const TCX_ACTION_PASS: u32 = 0;
-const TCX_ACTION_DROP: u32 = 2;
-const TCX_ACTION_REDIRECT: u32 = 7;
-
-/// Kernel TCX classifier verdict values from Linux `include/uapi/linux/bpf.h`
-/// (`enum tcx_action_base`, `spec: datapath.md §1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum TcxVerdict {
-    /// `TCX_NEXT` (`-1` / `u32::MAX`): continue to the next TCX program.
-    Next,
-    /// `TCX_PASS` (`0`): pass packet to the network stack.
-    Pass,
-    /// `TCX_DROP` (`2`): drop packet.
-    Drop,
-    /// `TCX_REDIRECT` (`7`): redirect packet to a peer or target device.
-    Redirect,
-}
-
-impl TryFrom<u32> for TcxVerdict {
-    type Error = UnknownTcxVerdictError;
-
-    fn try_from(raw_return_value: u32) -> std::result::Result<Self, Self::Error> {
-        match raw_return_value {
-            TCX_ACTION_NEXT_UNSIGNED => Ok(Self::Next),
-            TCX_ACTION_PASS => Ok(Self::Pass),
-            TCX_ACTION_DROP => Ok(Self::Drop),
-            TCX_ACTION_REDIRECT => Ok(Self::Redirect),
-            unknown_value => Err(UnknownTcxVerdictError {
-                raw_return_value: unknown_value,
-            }),
-        }
-    }
-}
-
-impl From<TcxVerdict> for u32 {
-    fn from(verdict: TcxVerdict) -> Self {
-        match verdict {
-            TcxVerdict::Next => TCX_ACTION_NEXT_UNSIGNED,
-            TcxVerdict::Pass => TCX_ACTION_PASS,
-            TcxVerdict::Drop => TCX_ACTION_DROP,
-            TcxVerdict::Redirect => TCX_ACTION_REDIRECT,
-        }
-    }
-}
-
-impl TryFrom<i32> for TcxVerdict {
-    type Error = UnknownTcxVerdictError;
-
-    fn try_from(raw_return_value: i32) -> std::result::Result<Self, Self::Error> {
-        // Reinterpret the kernel two's-complement bit pattern without lossy
-        // numeric casting so `TCX_NEXT` (`-1`) maps to `u32::MAX` and unknown
-        // negative codes preserve their exact bit pattern.
-        Self::try_from(u32::from_ne_bytes(raw_return_value.to_ne_bytes()))
-    }
-}
-
-impl From<TcxVerdict> for i32 {
-    fn from(verdict: TcxVerdict) -> Self {
-        match verdict {
-            TcxVerdict::Next => TCX_ACTION_NEXT_SIGNED,
-            TcxVerdict::Pass => 0,
-            TcxVerdict::Drop => 2,
-            TcxVerdict::Redirect => 7,
-        }
-    }
-}
-
-impl fmt::Display for TcxVerdict {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let label = match self {
-            Self::Next => "TCX_NEXT",
-            Self::Pass => "TCX_PASS",
-            Self::Drop => "TCX_DROP",
-            Self::Redirect => "TCX_REDIRECT",
-        };
-        formatter.write_str(label)
-    }
-}
-
-/// Fail-closed error returned when a BPF classifier returns an unrecognized
-/// TCX verdict code (`spec: datapath.md §1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("unknown TCX verdict return value: {raw_return_value:#010x} ({raw_return_value})")]
-pub struct UnknownTcxVerdictError {
-    raw_return_value: u32,
-}
-
-impl UnknownTcxVerdictError {
-    /// Returns the raw kernel `u32` return value that failed TCX verdict
-    /// decoding.
-    #[must_use]
-    pub const fn raw_return_value(self) -> u32 {
-        self.raw_return_value
-    }
-}
 
 /// Fail-closed validation error for [`ProgramName`] construction
 /// (`spec: architecture.md §1`).
@@ -281,10 +182,6 @@ pub enum BpfLoaderError {
     #[error(transparent)]
     InvalidProgramName(#[from] ProgramNameError),
 
-    /// Kernel or caller supplied an unrecognized TCX verdict code.
-    #[error(transparent)]
-    UnknownTcxVerdict(#[from] UnknownTcxVerdictError),
-
     /// Parsing or initializing the eBPF ELF object in Aya failed.
     #[error("failed to load eBPF ELF object: {reason}")]
     EbpfLoadFailed {
@@ -348,11 +245,8 @@ impl LoadedSchedClassifier {
     ///
     /// ```
     /// use mado_bpf_loader::{
-    ///     BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName, TcxVerdict,
+    ///     BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName,
     /// };
-    ///
-    /// let verdict = TcxVerdict::try_from(0_u32)?;
-    /// assert_eq!(verdict, TcxVerdict::Pass);
     ///
     /// let truncated_elf = EbpfObjectBytes::try_from(b"\x7fELF\x02\x01\x01\x00".as_slice())?;
     /// let program_name = ProgramName::try_from("router_mado_in_ingress")?;

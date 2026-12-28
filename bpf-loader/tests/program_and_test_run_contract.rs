@@ -17,11 +17,12 @@ use std::time::Duration;
 
 use common::{
     AyaTestBackend, ClassifierTestBackend, EthernetTestFrame, EthernetTestFrameError,
-    LoadedTestClassifier, RawTestRunResult, TestRunError, TestRunOutcome, TestRunResult,
+    LoadedTestClassifier, RawTestRunResult, TcxVerdict, TestRunError, TestRunOutcome,
+    TestRunResult, UnknownTcxVerdictError,
 };
 use mado_bpf_loader::{
     BpfLoaderError, EbpfObjectBytes, ElfValidationError, LoadedSchedClassifier, ProgramName,
-    ProgramNameError, TcxVerdict, UnknownTcxVerdictError,
+    ProgramNameError,
 };
 use rstest::rstest;
 
@@ -621,9 +622,9 @@ fn bpf_loader_error_converts_from_production_validation_errors() {
     assert_implements_std_error(&from_name);
 
     let verdict_error = TcxVerdict::try_from(42_u32).expect_err("unknown verdict");
-    let from_verdict = BpfLoaderError::from(verdict_error);
+    let from_verdict = TestRunError::from(verdict_error);
     assert!(
-        matches!(from_verdict, BpfLoaderError::UnknownTcxVerdict(inner) if inner == verdict_error)
+        matches!(from_verdict, TestRunError::UnknownTcxVerdict(inner) if inner == verdict_error)
     );
     assert_implements_std_error(&from_verdict);
 

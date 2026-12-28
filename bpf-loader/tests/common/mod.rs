@@ -4,14 +4,102 @@
 //! Because this module lives strictly under `bpf-loader/tests/`, it is compiled
 //! only during `cargo test` and can never leak into production binaries.
 
+use std::fmt;
 use std::num::NonZeroU32;
 use std::time::Duration;
 
 use aya::{TestRun as _, TestRunOptions};
-use mado_bpf_loader::{
-    BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName, TcxVerdict,
-    UnknownTcxVerdictError,
-};
+use mado_bpf_loader::{BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName};
+
+const TCX_ACTION_NEXT_SIGNED: i32 = -1;
+const TCX_ACTION_NEXT_UNSIGNED: u32 = u32::MAX;
+const TCX_ACTION_PASS: u32 = 0;
+const TCX_ACTION_DROP: u32 = 2;
+const TCX_ACTION_REDIRECT: u32 = 7;
+
+/// Kernel TCX classifier verdict values from Linux `include/uapi/linux/bpf.h`
+/// (`enum tcx_action_base`, `spec: datapath.md §1`), decoded solely for
+/// `BPF_PROG_TEST_RUN` verification.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TcxVerdict {
+    Next,
+    Pass,
+    Drop,
+    Redirect,
+}
+
+impl TryFrom<u32> for TcxVerdict {
+    type Error = UnknownTcxVerdictError;
+
+    fn try_from(raw_return_value: u32) -> std::result::Result<Self, Self::Error> {
+        match raw_return_value {
+            TCX_ACTION_NEXT_UNSIGNED => Ok(Self::Next),
+            TCX_ACTION_PASS => Ok(Self::Pass),
+            TCX_ACTION_DROP => Ok(Self::Drop),
+            TCX_ACTION_REDIRECT => Ok(Self::Redirect),
+            unknown_value => Err(UnknownTcxVerdictError {
+                raw_return_value: unknown_value,
+            }),
+        }
+    }
+}
+
+impl From<TcxVerdict> for u32 {
+    fn from(verdict: TcxVerdict) -> Self {
+        match verdict {
+            TcxVerdict::Next => TCX_ACTION_NEXT_UNSIGNED,
+            TcxVerdict::Pass => TCX_ACTION_PASS,
+            TcxVerdict::Drop => TCX_ACTION_DROP,
+            TcxVerdict::Redirect => TCX_ACTION_REDIRECT,
+        }
+    }
+}
+
+impl TryFrom<i32> for TcxVerdict {
+    type Error = UnknownTcxVerdictError;
+
+    fn try_from(raw_return_value: i32) -> std::result::Result<Self, Self::Error> {
+        Self::try_from(u32::from_ne_bytes(raw_return_value.to_ne_bytes()))
+    }
+}
+
+impl From<TcxVerdict> for i32 {
+    fn from(verdict: TcxVerdict) -> Self {
+        match verdict {
+            TcxVerdict::Next => TCX_ACTION_NEXT_SIGNED,
+            TcxVerdict::Pass => 0,
+            TcxVerdict::Drop => 2,
+            TcxVerdict::Redirect => 7,
+        }
+    }
+}
+
+impl fmt::Display for TcxVerdict {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            Self::Next => "TCX_NEXT",
+            Self::Pass => "TCX_PASS",
+            Self::Drop => "TCX_DROP",
+            Self::Redirect => "TCX_REDIRECT",
+        };
+        formatter.write_str(label)
+    }
+}
+
+/// Fail-closed error returned when `BPF_PROG_TEST_RUN` yields an unrecognized
+/// TCX verdict code (`spec: datapath.md §1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("unknown TCX verdict return value: {raw_return_value:#010x} ({raw_return_value})")]
+pub struct UnknownTcxVerdictError {
+    raw_return_value: u32,
+}
+
+impl UnknownTcxVerdictError {
+    #[must_use]
+    pub const fn raw_return_value(self) -> u32 {
+        self.raw_return_value
+    }
+}
 
 /// Fail-closed validation error for [`EthernetTestFrame`] construction
 /// (`spec: datapath.md §1`).
