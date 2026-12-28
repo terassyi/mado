@@ -26,6 +26,7 @@ aya = "0.16"
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 thiserror = "2"
 rstest = "0.25"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"
