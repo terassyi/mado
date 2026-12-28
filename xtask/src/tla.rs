@@ -25,7 +25,6 @@ const DEFAULT_SMOKE_MODULE_FILE_NAME: &str = "SmokeCounter.tla";
 const DEFAULT_SMOKE_PASS_CONFIGURATION_FILE_NAME: &str = "SmokeCounterPass.cfg";
 const DEFAULT_SMOKE_EXPECTED_FAILURE_CONFIGURATION_FILE_NAME: &str = "SmokeCounterFail.cfg";
 const DEFAULT_SMOKE_INVARIANT_NAME: &str = "IntentionalViolation";
-const MAX_OUTPUT_EXCERPT_CHARACTERS: usize = 1024;
 
 const TLC_SAFETY_INVARIANT_EXIT_CODE: NonZeroI32 = match NonZeroI32::new(12) {
     Some(code) => code,
@@ -568,16 +567,12 @@ fn run_docker_step<Runner: TlaRunner>(
 fn build_output_excerpt(stdout: &str, stderr: &str) -> String {
     let trimmed_stdout = stdout.trim();
     let trimmed_stderr = stderr.trim();
-    let combined = match (trimmed_stdout.is_empty(), trimmed_stderr.is_empty()) {
-        (true, true) => return String::new(),
+    match (trimmed_stdout.is_empty(), trimmed_stderr.is_empty()) {
+        (true, true) => String::new(),
         (false, true) => trimmed_stdout.to_owned(),
         (true, false) => trimmed_stderr.to_owned(),
         (false, false) => format!("{trimmed_stdout}\n{trimmed_stderr}"),
-    };
-    combined
-        .chars()
-        .take(MAX_OUTPUT_EXCERPT_CHARACTERS)
-        .collect()
+    }
 }
 
 pub(crate) fn format_output_excerpt_suffix(output_excerpt: &str) -> String {
@@ -746,16 +741,18 @@ mod tests {
     }
 
     #[test]
-    fn build_output_excerpt_combines_streams_and_truncates_utf8_safely() {
+    fn build_output_excerpt_preserves_full_progress_and_both_streams() {
         assert_eq!(build_output_excerpt("  \n", "\t"), "");
         assert_eq!(
             build_output_excerpt("  stdout line  ", "  stderr line  "),
             "stdout line\nstderr line"
         );
 
-        let multibyte_output = "窓".repeat(MAX_OUTPUT_EXCERPT_CHARACTERS + 50);
-        let excerpt = build_output_excerpt(&multibyte_output, "trailing stderr");
-        assert_eq!(excerpt.chars().count(), MAX_OUTPUT_EXCERPT_CHARACTERS);
-        assert!(excerpt.chars().all(|character| character == '窓'));
+        let long_progress = "progress line\n".repeat(120);
+        let stdout_with_error = format!("{long_progress}final stdout failure");
+        let excerpt = build_output_excerpt(&stdout_with_error, "stderr root cause");
+        assert!(excerpt.starts_with("progress line\n"));
+        assert!(excerpt.contains("final stdout failure"));
+        assert!(excerpt.ends_with("\nstderr root cause"));
     }
 }

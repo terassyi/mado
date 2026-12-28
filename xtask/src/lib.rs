@@ -191,7 +191,7 @@ pub enum XtaskError {
     TlaContainerBuildFailed {
         /// Non-success termination status reported by `docker build`.
         failure_status: ProcessFailureStatus,
-        /// Truncated diagnostic excerpt from stdout/stderr.
+        /// Combined diagnostic output from stdout/stderr.
         output_excerpt: String,
     },
 
@@ -207,7 +207,7 @@ pub enum XtaskError {
         configuration_file_name: String,
         /// Non-success termination status reported by `docker run`.
         failure_status: ProcessFailureStatus,
-        /// Truncated diagnostic excerpt from stdout/stderr.
+        /// Combined diagnostic output from stdout/stderr.
         output_excerpt: String,
     },
 
@@ -243,7 +243,7 @@ pub enum XtaskError {
         expected_violation: ExpectedTlaViolation,
         /// Actual non-success termination status reported by `docker run`.
         failure_status: ProcessFailureStatus,
-        /// Truncated diagnostic excerpt from stdout/stderr.
+        /// Combined diagnostic output from stdout/stderr.
         output_excerpt: String,
     },
 
