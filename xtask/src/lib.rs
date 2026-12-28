@@ -4,14 +4,17 @@
 //!
 //! Pure CLI argument parsing ([`parse_command`]), deterministic artifact path
 //! resolution ([`ebpf_artifact_path`]), eBPF build command construction
-//! ([`EbpfBuildSpecification`]), and Kani verification command construction
-//! ([`KaniVerificationSpecification`]) are separated from process and
-//! filesystem execution ([`EbpfBuildRunner`] / [`build_ebpf`], [`KaniRunner`] /
-//! [`verify_kani`]) so they can be verified hermetically in L1 tests.
+//! ([`EbpfBuildSpecification`]), Kani verification command construction
+//! ([`KaniVerificationSpecification`]), and TLA+ model checking specification
+//! ([`TlaModelCheckSpecification`]) are separated from process and filesystem
+//! execution ([`EbpfBuildRunner`] / [`build_ebpf`], [`KaniRunner`] /
+//! [`verify_kani`], [`TlaRunner`] / [`verify_tla`]) so they can be verified
+//! hermetically in L1 tests.
 
 #![forbid(unsafe_code)]
 
 mod kani;
+mod tla;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,11 @@ use std::process::Command;
 pub use kani::{
     CargoPackageName, CargoPackageNameErrorKind, KaniRunner, KaniVerificationSpecification,
     ProcessFailureStatus, verify_kani, verify_kani_with_runner,
+};
+pub use tla::{
+    ExpectedTlaViolation, TlaInvariantName, TlaModelCheckSpecification, TlaProcessExitStatus,
+    TlaProcessOutput, TlaRunner, TlaSpecificationErrorKind, TlaWorkspaceRootErrorKind, verify_tla,
+    verify_tla_with_runner,
 };
 
 const EBPF_CRATE_DIRECTORY: &str = "ebpf";
@@ -32,6 +40,7 @@ const EBPF_RELEASE_PROFILE_DIRECTORY: &str = "release";
 const EBPF_BINARY_NAME: &str = "mado-ebpf";
 const BUILD_EBPF_SUBCOMMAND: &str = "build-ebpf";
 const VERIFY_KANI_SUBCOMMAND: &str = "verify-kani";
+const VERIFY_TLA_SUBCOMMAND: &str = "verify-tla";
 const RELEASE_FLAG: &str = "--release";
 const RUSTUP_PROGRAM: &str = "rustup";
 
@@ -86,17 +95,23 @@ pub enum XtaskCommand {
     },
     /// Run Kani formal verification proofs for `mado-ebpf-common`.
     VerifyKani,
+    /// Run TLA+ smoke model checks in the pinned Docker container.
+    VerifyTla,
 }
 
 /// Fail-closed errors returned by `xtask` parsing and command execution.
 #[derive(Debug, thiserror::Error)]
 pub enum XtaskError {
     /// No subcommand was provided on the command line.
-    #[error("missing xtask subcommand (supported: `build-ebpf [--release]`, `verify-kani`)")]
+    #[error(
+        "missing xtask subcommand (supported: `build-ebpf [--release]`, `verify-kani`, `verify-tla`)"
+    )]
     MissingSubcommand,
 
     /// An unrecognized subcommand was provided.
-    #[error("unknown xtask subcommand `{subcommand}` (supported: `build-ebpf`, `verify-kani`)")]
+    #[error(
+        "unknown xtask subcommand `{subcommand}` (supported: `build-ebpf`, `verify-kani`, `verify-tla`)"
+    )]
     UnknownSubcommand {
         /// Unrecognized subcommand token supplied by the caller.
         subcommand: String,
@@ -104,7 +119,7 @@ pub enum XtaskError {
 
     /// An unrecognized or unexpected flag was provided to a valid subcommand.
     #[error(
-        "unknown or unexpected flag `{flag}` (supported: `build-ebpf [--release]`, `verify-kani`)"
+        "unknown or unexpected flag `{flag}` (supported: `build-ebpf [--release]`, `verify-kani`, `verify-tla`)"
     )]
     UnknownFlag {
         /// Unrecognized flag token supplied by the caller.
@@ -151,6 +166,87 @@ pub enum XtaskError {
         reason: String,
     },
 
+    /// A TLA+ model checking specification or invariant name failed validation.
+    #[error("invalid TLA+ model check specification: {reason}")]
+    InvalidTlaSpecification {
+        /// Diagnostic reason describing why the specification was rejected.
+        reason: TlaSpecificationErrorKind,
+    },
+
+    /// A workspace root path failed validation before constructing a Docker
+    /// bind-mount argument for TLA+ model checking.
+    #[error("invalid TLA+ workspace root `{}`: {reason}", path.display())]
+    InvalidTlaWorkspaceRoot {
+        /// Invalid workspace root path supplied by the caller.
+        path: PathBuf,
+        /// Diagnostic reason describing why the workspace root path was rejected.
+        reason: TlaWorkspaceRootErrorKind,
+    },
+
+    /// Building the pinned TLA+ Docker image failed.
+    #[error(
+        "TLA+ container image build failed ({failure_status}){}",
+        tla::format_output_excerpt_suffix(output_excerpt)
+    )]
+    TlaContainerBuildFailed {
+        /// Non-success termination status reported by `docker build`.
+        failure_status: ProcessFailureStatus,
+        /// Truncated diagnostic excerpt from stdout/stderr.
+        output_excerpt: String,
+    },
+
+    /// The passing TLA+ smoke model configuration failed.
+    #[error(
+        "TLA+ passing model `{module_file_name}` (`{configuration_file_name}`) failed ({failure_status}){}",
+        tla::format_output_excerpt_suffix(output_excerpt)
+    )]
+    TlaPassModelFailed {
+        /// TLA+ module file name passed to TLC.
+        module_file_name: String,
+        /// TLC configuration file name expected to pass.
+        configuration_file_name: String,
+        /// Non-success termination status reported by `docker run`.
+        failure_status: ProcessFailureStatus,
+        /// Truncated diagnostic excerpt from stdout/stderr.
+        output_excerpt: String,
+    },
+
+    /// The expected-failure TLA+ model exited with status `0` instead of
+    /// triggering the expected violation.
+    #[error(
+        "TLA+ expected-failure model `{module_file_name}` (`{configuration_file_name}`) unexpectedly passed without triggering `{}`",
+        expected_violation.expected_error_line()
+    )]
+    TlaExpectedViolationUnexpectedlyPassed {
+        /// TLA+ module file name passed to TLC.
+        module_file_name: String,
+        /// TLC configuration file name expected to fail.
+        configuration_file_name: String,
+        /// Violation signature that failed to trigger.
+        expected_violation: ExpectedTlaViolation,
+    },
+
+    /// The expected-failure TLA+ model failed without matching both the
+    /// expected TLC exit code and exact violation line in one output stream.
+    #[error(
+        "TLA+ expected-failure model `{module_file_name}` (`{configuration_file_name}`) failed unexpectedly ({failure_status}); expected exit code {} and `{}`{}",
+        expected_violation.tlc_exit_code(),
+        expected_violation.expected_error_line(),
+        tla::format_output_excerpt_suffix(output_excerpt)
+    )]
+    TlaExpectedViolationUnexpectedFailure {
+        /// TLA+ module file name passed to TLC.
+        module_file_name: String,
+        /// TLC configuration file name expected to fail.
+        configuration_file_name: String,
+        /// Violation signature expected from TLC.
+        expected_violation: ExpectedTlaViolation,
+        /// Actual non-success termination status reported by `docker run`.
+        failure_status: ProcessFailureStatus,
+        /// Truncated diagnostic excerpt from stdout/stderr.
+        output_excerpt: String,
+    },
+
     /// Reading or parsing the pinned nightly channel from
     /// `ebpf/rust-toolchain.toml` failed.
     #[error("failed to resolve pinned eBPF Rust toolchain from `{}`: {reason}", path.display())]
@@ -166,7 +262,8 @@ pub enum XtaskError {
     CommandSpawnFailed {
         /// Executable name that failed to spawn.
         program: String,
-        /// Underlying OS error returned by `std::process::Command::status`.
+        /// Underlying OS error returned while spawning, waiting on, or
+        /// capturing output from the child process.
         #[source]
         source: std::io::Error,
     },
@@ -325,10 +422,11 @@ impl EbpfBuildRunner for ProcessEbpfBuildRunner {
 /// # Errors
 ///
 /// - [`XtaskError::MissingSubcommand`] if `arguments` yields no items.
-/// - [`XtaskError::UnknownSubcommand`] if the first argument is neither
-///   `build-ebpf` nor `verify-kani`.
+/// - [`XtaskError::UnknownSubcommand`] if the first argument is not
+///   `build-ebpf`, `verify-kani`, or `verify-tla`.
 /// - [`XtaskError::UnknownFlag`] if any argument following `build-ebpf` is not
-///   a single `--release` flag, or if any extra argument follows `verify-kani`.
+///   a single `--release` flag, or if any extra argument follows `verify-kani`
+///   or `verify-tla`.
 ///
 /// # Examples
 ///
@@ -353,6 +451,9 @@ impl EbpfBuildRunner for ProcessEbpfBuildRunner {
 ///
 /// let kani_command = parse_command(["verify-kani"])?;
 /// assert_eq!(kani_command, XtaskCommand::VerifyKani);
+///
+/// let tla_command = parse_command(["verify-tla"])?;
+/// assert_eq!(tla_command, XtaskCommand::VerifyTla);
 /// # Ok::<(), xtask::XtaskError>(())
 /// ```
 pub fn parse_command<Arguments, Item>(arguments: Arguments) -> Result<XtaskCommand>
@@ -389,6 +490,12 @@ where
         },
         VERIFY_KANI_SUBCOMMAND => match argument_iterator.next() {
             None => Ok(XtaskCommand::VerifyKani),
+            Some(extra_argument) => Err(XtaskError::UnknownFlag {
+                flag: extra_argument.as_ref().to_owned(),
+            }),
+        },
+        VERIFY_TLA_SUBCOMMAND => match argument_iterator.next() {
+            None => Ok(XtaskCommand::VerifyTla),
             Some(extra_argument) => Err(XtaskError::UnknownFlag {
                 flag: extra_argument.as_ref().to_owned(),
             }),
