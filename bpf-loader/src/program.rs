@@ -9,8 +9,8 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::str::FromStr;
 
-use aya::Ebpf;
 use aya::programs::{ProgramError, SchedClassifier};
+use aya::{Ebpf, EbpfError};
 
 /// Fail-closed validation error for [`ProgramName`] construction
 /// (`spec: architecture.md §1`).
@@ -183,10 +183,11 @@ pub enum BpfLoaderError {
     InvalidProgramName(#[from] ProgramNameError),
 
     /// Parsing or initializing the eBPF ELF object in Aya failed.
-    #[error("failed to load eBPF ELF object: {reason}")]
+    #[error("failed to load eBPF ELF object: {source}")]
     EbpfLoadFailed {
-        /// Diagnostic message from the underlying Aya loader.
-        reason: String,
+        /// Underlying Aya loader error.
+        #[source]
+        source: EbpfError,
     },
 
     /// Requested ELF symbol was not present in the loaded eBPF object.
@@ -204,33 +205,33 @@ pub enum BpfLoaderError {
     },
 
     /// Loading the classifier into the kernel (`BPF_PROG_LOAD`) failed.
-    #[error("failed to load TCX classifier `{program_name}` into kernel: {reason}")]
+    #[error("failed to load TCX classifier `{program_name}` into kernel: {source}")]
     ProgramLoadFailed {
         /// Validated program name that failed verification or loading.
         program_name: ProgramName,
-        /// Diagnostic message (including verifier output when available).
-        reason: String,
+        /// Underlying Aya program error (including verifier output when
+        /// available).
+        #[source]
+        source: ProgramError,
     },
 }
 
 /// Convenience result alias for `mado-bpf-loader` operations.
 pub type Result<T> = std::result::Result<T, BpfLoaderError>;
 
-/// Kernel-loaded `BPF_PROG_TYPE_SCHED_CLS` (TCX-compatible) classifier handle
-/// (`spec: architecture.md §2`, `spec: datapath.md §1`).
+/// Mockable OS/kernel boundary for loading validated eBPF `SCHED_CLS` / TCX
+/// classifiers (`spec: architecture.md §2`, `spec: datapath.md §1`).
 ///
-/// An instance can only be constructed through [`LoadedSchedClassifier::load`],
-/// ensuring the underlying [`Ebpf`] object stays alive for as long as the
-/// loaded classifier handle exists.
-#[derive(Debug)]
-pub struct LoadedSchedClassifier {
-    ebpf: Ebpf,
-    program_name: ProgramName,
-}
+/// Production callers depend on this trait via static dispatch
+/// (`impl SchedClassifierLoader`) and instantiate [`AyaSchedClassifierLoader`]
+/// at the binary boundary, while tests substitute hand-written fakes without
+/// invoking kernel BPF syscalls.
+pub trait SchedClassifierLoader {
+    /// Opaque handle representing a classifier already loaded into the kernel.
+    type LoadedClassifier;
 
-impl LoadedSchedClassifier {
-    /// Parses `object_bytes`, locates `program_name` as a [`SchedClassifier`],
-    /// and loads it into the kernel via `BPF_PROG_LOAD`.
+    /// Parses `object_bytes`, locates `program_name` as a `SCHED_CLS`
+    /// classifier, and loads it into the kernel (`BPF_PROG_LOAD`).
     ///
     /// # Errors
     ///
@@ -240,25 +241,66 @@ impl LoadedSchedClassifier {
     ///   `SchedClassifier`.
     /// - [`BpfLoaderError::ProgramLoadFailed`] if kernel verification or
     ///   `BPF_PROG_LOAD` fails.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// use mado_bpf_loader::{
-    ///     BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName,
-    /// };
-    ///
-    /// let truncated_elf = EbpfObjectBytes::try_from(b"\x7fELF\x02\x01\x01\x00".as_slice())?;
-    /// let program_name = ProgramName::try_from("router_mado_in_ingress")?;
-    /// let result = LoadedSchedClassifier::load(truncated_elf, &program_name);
-    /// assert!(matches!(result, Err(BpfLoaderError::EbpfLoadFailed { .. })));
-    /// # Ok::<(), mado_bpf_loader::BpfLoaderError>(())
-    /// ```
-    pub fn load(object_bytes: EbpfObjectBytes<'_>, program_name: &ProgramName) -> Result<Self> {
-        let mut ebpf =
-            Ebpf::load(object_bytes.as_ref()).map_err(|error| BpfLoaderError::EbpfLoadFailed {
-                reason: error.to_string(),
-            })?;
+    fn load_classifier(
+        &self,
+        object_bytes: EbpfObjectBytes<'_>,
+        program_name: &ProgramName,
+    ) -> Result<Self::LoadedClassifier>;
+}
+
+/// Production [`SchedClassifierLoader`] implementation backed by Aya and Linux
+/// BPF syscalls (`spec: architecture.md §2`, `spec: datapath.md §1`).
+///
+/// # Examples
+///
+/// ```
+/// use mado_bpf_loader::{
+///     AyaSchedClassifierLoader, BpfLoaderError, EbpfObjectBytes, ProgramName,
+///     SchedClassifierLoader,
+/// };
+///
+/// let loader = AyaSchedClassifierLoader;
+/// let truncated_elf = EbpfObjectBytes::try_from(b"\x7fELF\x02\x01\x01\x00".as_slice())?;
+/// let program_name = ProgramName::try_from("router_mado_in_ingress")?;
+/// let result = loader.load_classifier(truncated_elf, &program_name);
+/// assert!(matches!(result, Err(BpfLoaderError::EbpfLoadFailed { .. })));
+/// # Ok::<(), mado_bpf_loader::BpfLoaderError>(())
+/// ```
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct AyaSchedClassifierLoader;
+
+impl SchedClassifierLoader for AyaSchedClassifierLoader {
+    type LoadedClassifier = LoadedSchedClassifier;
+
+    fn load_classifier(
+        &self,
+        object_bytes: EbpfObjectBytes<'_>,
+        program_name: &ProgramName,
+    ) -> Result<Self::LoadedClassifier> {
+        LoadedSchedClassifier::load(object_bytes, program_name)
+    }
+}
+
+/// Kernel-loaded `BPF_PROG_TYPE_SCHED_CLS` (TCX-compatible) classifier handle
+/// (`spec: architecture.md §2`, `spec: datapath.md §1`).
+///
+/// An instance can only be constructed through [`AyaSchedClassifierLoader`]
+/// (via [`SchedClassifierLoader::load_classifier`]), ensuring the underlying
+/// [`Ebpf`] object stays alive for as long as the loaded classifier handle
+/// exists.
+#[derive(Debug)]
+pub struct LoadedSchedClassifier {
+    ebpf: Ebpf,
+    program_name: ProgramName,
+}
+
+impl LoadedSchedClassifier {
+    pub(crate) fn load(
+        object_bytes: EbpfObjectBytes<'_>,
+        program_name: &ProgramName,
+    ) -> Result<Self> {
+        let mut ebpf = Ebpf::load(object_bytes.as_ref())
+            .map_err(|source| BpfLoaderError::EbpfLoadFailed { source })?;
 
         let program = ebpf.program_mut(program_name.as_ref()).ok_or_else(|| {
             BpfLoaderError::ProgramNotFound {
@@ -266,21 +308,22 @@ impl LoadedSchedClassifier {
             }
         })?;
 
-        let classifier: &mut SchedClassifier = program.try_into().map_err(|error| match error {
-            ProgramError::UnexpectedProgramType => BpfLoaderError::UnexpectedProgramType {
-                program_name: program_name.clone(),
-            },
-            other_error => BpfLoaderError::ProgramLoadFailed {
-                program_name: program_name.clone(),
-                reason: other_error.to_string(),
-            },
-        })?;
+        let classifier: &mut SchedClassifier =
+            program.try_into().map_err(|source| match source {
+                ProgramError::UnexpectedProgramType => BpfLoaderError::UnexpectedProgramType {
+                    program_name: program_name.clone(),
+                },
+                other_error => BpfLoaderError::ProgramLoadFailed {
+                    program_name: program_name.clone(),
+                    source: other_error,
+                },
+            })?;
 
         classifier
             .load()
-            .map_err(|error| BpfLoaderError::ProgramLoadFailed {
+            .map_err(|source| BpfLoaderError::ProgramLoadFailed {
                 program_name: program_name.clone(),
-                reason: error.to_string(),
+                source,
             })?;
 
         Ok(Self {
@@ -295,8 +338,13 @@ impl LoadedSchedClassifier {
         &self.program_name
     }
 
-    /// Borrows the loaded Aya [`SchedClassifier`] handle for kernel operations
-    /// such as TCX attachment or `BPF_PROG_TEST_RUN`.
+    /// Borrows the loaded Aya [`SchedClassifier`] handle for read-only kernel
+    /// operations such as `BPF_PROG_TEST_RUN`.
+    ///
+    /// Mutable attachment operations (such as TCX attachment on `netkit`
+    /// interfaces) are intentionally withheld until dedicated
+    /// invariant-preserving attachment methods are introduced on
+    /// [`LoadedSchedClassifier`].
     ///
     /// # Errors
     ///
@@ -311,13 +359,13 @@ impl LoadedSchedClassifier {
                 program_name: self.program_name.clone(),
             })?;
 
-        program_entry.try_into().map_err(|error| match error {
+        program_entry.try_into().map_err(|source| match source {
             ProgramError::UnexpectedProgramType => BpfLoaderError::UnexpectedProgramType {
                 program_name: self.program_name.clone(),
             },
             other_error => BpfLoaderError::ProgramLoadFailed {
                 program_name: self.program_name.clone(),
-                reason: other_error.to_string(),
+                source: other_error,
             },
         })
     }

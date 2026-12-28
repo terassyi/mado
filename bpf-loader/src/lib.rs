@@ -12,6 +12,6 @@
 pub mod program;
 
 pub use program::{
-    BpfLoaderError, EbpfObjectBytes, ElfValidationError, LoadedSchedClassifier, ProgramName,
-    ProgramNameError, Result,
+    AyaSchedClassifierLoader, BpfLoaderError, EbpfObjectBytes, ElfValidationError,
+    LoadedSchedClassifier, ProgramName, ProgramNameError, Result, SchedClassifierLoader,
 };

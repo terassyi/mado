@@ -9,7 +9,10 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use aya::{TestRun as _, TestRunOptions};
-use mado_bpf_loader::{BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName};
+use mado_bpf_loader::{
+    AyaSchedClassifierLoader, BpfLoaderError, EbpfObjectBytes, LoadedSchedClassifier, ProgramName,
+    Result as BpfLoaderResult, SchedClassifierLoader,
+};
 
 const TCX_ACTION_NEXT_SIGNED: i32 = -1;
 const TCX_ACTION_NEXT_UNSIGNED: u32 = u32::MAX;
@@ -255,51 +258,42 @@ pub enum TestRunError {
 
 pub type TestRunResult<T> = std::result::Result<T, TestRunError>;
 
-/// Mockable kernel boundary for `BPF_PROG_TEST_RUN` integration tests.
-pub trait ClassifierTestBackend {
-    type LoadedProgram;
-
-    fn load_classifier(
-        &self,
-        object_bytes: EbpfObjectBytes<'_>,
-        program_name: &ProgramName,
-    ) -> TestRunResult<Self::LoadedProgram>;
-
+/// Mockable kernel boundary for `BPF_PROG_TEST_RUN` integration tests,
+/// extending the production [`SchedClassifierLoader`] trait.
+pub trait ClassifierTestBackend: SchedClassifierLoader {
     fn test_run_classifier(
         &self,
-        program: &Self::LoadedProgram,
+        program: &Self::LoadedClassifier,
         frame: &EthernetTestFrame<'_>,
         repeat: NonZeroU32,
     ) -> TestRunResult<RawTestRunResult>;
 }
 
 /// Real kernel [`ClassifierTestBackend`] built on production
-/// [`LoadedSchedClassifier`] and `aya::TestRun`.
+/// [`AyaSchedClassifierLoader`] and `aya::TestRun`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct AyaTestBackend;
 
-impl ClassifierTestBackend for AyaTestBackend {
-    type LoadedProgram = LoadedSchedClassifier;
+impl SchedClassifierLoader for AyaTestBackend {
+    type LoadedClassifier = LoadedSchedClassifier;
 
     fn load_classifier(
         &self,
         object_bytes: EbpfObjectBytes<'_>,
         program_name: &ProgramName,
-    ) -> TestRunResult<Self::LoadedProgram> {
-        Ok(LoadedSchedClassifier::load(object_bytes, program_name)?)
+    ) -> BpfLoaderResult<Self::LoadedClassifier> {
+        AyaSchedClassifierLoader.load_classifier(object_bytes, program_name)
     }
+}
 
+impl ClassifierTestBackend for AyaTestBackend {
     fn test_run_classifier(
         &self,
-        program: &Self::LoadedProgram,
+        program: &Self::LoadedClassifier,
         frame: &EthernetTestFrame<'_>,
         repeat: NonZeroU32,
     ) -> TestRunResult<RawTestRunResult> {
-        let classifier = program
-            .classifier()
-            .map_err(|error| TestRunError::TestRunFailed {
-                reason: error.to_string(),
-            })?;
+        let classifier = program.classifier()?;
 
         let mut output_buffer = vec![0_u8; EthernetTestFrame::MAXIMUM_LENGTH_BYTES];
         let mut options = TestRunOptions::new();
@@ -342,7 +336,7 @@ impl ClassifierTestBackend for AyaTestBackend {
 #[derive(Debug)]
 pub struct LoadedTestClassifier<Backend: ClassifierTestBackend> {
     backend: Backend,
-    loaded_program: Backend::LoadedProgram,
+    loaded_program: Backend::LoadedClassifier,
 }
 
 impl<Backend: ClassifierTestBackend> LoadedTestClassifier<Backend> {

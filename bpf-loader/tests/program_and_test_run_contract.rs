@@ -1,8 +1,8 @@
 //! L1 unprivileged contract tests for `mado-bpf-loader` production domain types
-//! (`TcxVerdict`, `ProgramName`, `EbpfObjectBytes`, `LoadedSchedClassifier`,
-//! `BpfLoaderError`) and the test-only `BPF_PROG_TEST_RUN` runner
-//! (`spec: architecture.md §1`, `spec: architecture.md §2`,
-//! `spec: datapath.md §1`).
+//! (`ProgramName`, `EbpfObjectBytes`, `SchedClassifierLoader`,
+//! `AyaSchedClassifierLoader`, `LoadedSchedClassifier`, `BpfLoaderError`) and
+//! the test-only `BPF_PROG_TEST_RUN` runner (`spec: architecture.md §1`,
+//! `spec: architecture.md §2`, `spec: datapath.md §1`).
 
 #![forbid(unsafe_code)]
 
@@ -10,19 +10,23 @@ mod common;
 
 use std::borrow::Borrow;
 use std::collections::HashSet;
+use std::error::Error as StdError;
+use std::io;
 use std::num::NonZeroU32;
 use std::str::FromStr;
 use std::sync::Mutex;
 use std::time::Duration;
 
+use aya::EbpfError;
+use aya::programs::ProgramError;
 use common::{
     AyaTestBackend, ClassifierTestBackend, EthernetTestFrame, EthernetTestFrameError,
     LoadedTestClassifier, RawTestRunResult, TcxVerdict, TestRunError, TestRunOutcome,
     TestRunResult, UnknownTcxVerdictError,
 };
 use mado_bpf_loader::{
-    BpfLoaderError, EbpfObjectBytes, ElfValidationError, LoadedSchedClassifier, ProgramName,
-    ProgramNameError,
+    AyaSchedClassifierLoader, BpfLoaderError, EbpfObjectBytes, ElfValidationError, ProgramName,
+    ProgramNameError, Result as BpfLoaderResult, SchedClassifierLoader,
 };
 use rstest::rstest;
 
@@ -51,10 +55,10 @@ fn mutated_ethernet_frame_bytes(mut bytes: Vec<u8>, mutated_offset: usize) -> Ve
 #[derive(Debug, Clone)]
 enum FakeLoadBehavior {
     Succeed,
-    FailEbpfLoad(String),
+    FailEbpfLoad(io::ErrorKind),
     FailProgramNotFound,
     FailUnexpectedProgramType,
-    FailProgramLoad(String),
+    FailProgramLoad(io::ErrorKind),
 }
 
 #[derive(Debug, Clone)]
@@ -103,14 +107,14 @@ impl FakeTestBackend {
     }
 }
 
-impl ClassifierTestBackend for FakeTestBackend {
-    type LoadedProgram = ProgramName;
+impl SchedClassifierLoader for FakeTestBackend {
+    type LoadedClassifier = ProgramName;
 
     fn load_classifier(
         &self,
         object_bytes: EbpfObjectBytes<'_>,
         program_name: &ProgramName,
-    ) -> TestRunResult<Self::LoadedProgram> {
+    ) -> BpfLoaderResult<Self::LoadedClassifier> {
         if let Ok(mut loads) = self.recorded_loads.lock() {
             loads.push(RecordedLoadCall {
                 object_bytes: object_bytes.as_ref().to_vec(),
@@ -120,31 +124,37 @@ impl ClassifierTestBackend for FakeTestBackend {
 
         match &self.load_behavior {
             FakeLoadBehavior::Succeed => Ok(program_name.clone()),
-            FakeLoadBehavior::FailEbpfLoad(reason) => Err(BpfLoaderError::EbpfLoadFailed {
-                reason: reason.clone(),
-            }
-            .into()),
+            FakeLoadBehavior::FailEbpfLoad(error_kind) => Err(BpfLoaderError::EbpfLoadFailed {
+                source: EbpfError::BtfSourceError(io::Error::new(
+                    *error_kind,
+                    "simulated ELF/BTF load failure",
+                )),
+            }),
             FakeLoadBehavior::FailProgramNotFound => Err(BpfLoaderError::ProgramNotFound {
                 program_name: program_name.clone(),
-            }
-            .into()),
+            }),
             FakeLoadBehavior::FailUnexpectedProgramType => {
                 Err(BpfLoaderError::UnexpectedProgramType {
                     program_name: program_name.clone(),
-                }
-                .into())
+                })
             }
-            FakeLoadBehavior::FailProgramLoad(reason) => Err(BpfLoaderError::ProgramLoadFailed {
-                program_name: program_name.clone(),
-                reason: reason.clone(),
+            FakeLoadBehavior::FailProgramLoad(error_kind) => {
+                Err(BpfLoaderError::ProgramLoadFailed {
+                    program_name: program_name.clone(),
+                    source: ProgramError::IOError(io::Error::new(
+                        *error_kind,
+                        "simulated kernel BPF_PROG_LOAD failure",
+                    )),
+                })
             }
-            .into()),
         }
     }
+}
 
+impl ClassifierTestBackend for FakeTestBackend {
     fn test_run_classifier(
         &self,
-        program: &Self::LoadedProgram,
+        program: &Self::LoadedClassifier,
         frame: &EthernetTestFrame<'_>,
         repeat: NonZeroU32,
     ) -> TestRunResult<RawTestRunResult> {
@@ -464,10 +474,10 @@ fn loaded_test_classifier_runs_with_fake_backend_happy_path(
 
 // spec: architecture.md §2, spec: datapath.md §1
 #[rstest]
-#[case::ebpf_load_failed(FakeLoadBehavior::FailEbpfLoad(String::from("corrupted ELF section")))]
+#[case::ebpf_load_failed(FakeLoadBehavior::FailEbpfLoad(io::ErrorKind::InvalidData))]
 #[case::program_not_found(FakeLoadBehavior::FailProgramNotFound)]
 #[case::unexpected_program_type(FakeLoadBehavior::FailUnexpectedProgramType)]
-#[case::program_load_failed(FakeLoadBehavior::FailProgramLoad(String::from("verifier rejected")))]
+#[case::program_load_failed(FakeLoadBehavior::FailProgramLoad(io::ErrorKind::PermissionDenied))]
 fn loaded_test_classifier_propagates_backend_load_failures(
     #[case] load_behavior: FakeLoadBehavior,
 ) {
@@ -486,32 +496,56 @@ fn loaded_test_classifier_propagates_backend_load_failures(
         .expect_err("backend load failure must propagate fail-closed");
     assert_implements_std_error(&error);
 
-    match (load_behavior, error) {
+    match (load_behavior, &error) {
         (
-            FakeLoadBehavior::FailEbpfLoad(expected_reason),
-            TestRunError::Loader(BpfLoaderError::EbpfLoadFailed { reason }),
-        ) => assert_eq!(reason, expected_reason),
+            FakeLoadBehavior::FailEbpfLoad(expected_kind),
+            TestRunError::Loader(loader_error @ BpfLoaderError::EbpfLoadFailed { source }),
+        ) => {
+            assert!(matches!(
+                source,
+                EbpfError::BtfSourceError(io_error) if io_error.kind() == expected_kind
+            ));
+            assert!(
+                loader_error
+                    .source()
+                    .and_then(|err| err.downcast_ref::<EbpfError>())
+                    .is_some(),
+                "BpfLoaderError::EbpfLoadFailed must preserve aya::EbpfError in Error::source()"
+            );
+        }
         (
             FakeLoadBehavior::FailProgramNotFound,
             TestRunError::Loader(BpfLoaderError::ProgramNotFound {
                 program_name: missing,
             }),
-        ) => assert_eq!(missing, program_name),
+        ) => assert_eq!(missing, &program_name),
         (
             FakeLoadBehavior::FailUnexpectedProgramType,
             TestRunError::Loader(BpfLoaderError::UnexpectedProgramType {
                 program_name: mismatched,
             }),
-        ) => assert_eq!(mismatched, program_name),
+        ) => assert_eq!(mismatched, &program_name),
         (
-            FakeLoadBehavior::FailProgramLoad(expected_reason),
-            TestRunError::Loader(BpfLoaderError::ProgramLoadFailed {
-                program_name: failed,
-                reason,
-            }),
+            FakeLoadBehavior::FailProgramLoad(expected_kind),
+            TestRunError::Loader(
+                loader_error @ BpfLoaderError::ProgramLoadFailed {
+                    program_name: failed,
+                    source,
+                },
+            ),
         ) => {
-            assert_eq!(failed, program_name);
-            assert_eq!(reason, expected_reason);
+            assert_eq!(failed, &program_name);
+            assert!(matches!(
+                source,
+                ProgramError::IOError(io_error) if io_error.kind() == expected_kind
+            ));
+            assert!(
+                loader_error
+                    .source()
+                    .and_then(|err| err.downcast_ref::<ProgramError>())
+                    .is_some(),
+                "BpfLoaderError::ProgramLoadFailed must preserve aya::programs::ProgramError in Error::source()"
+            );
         }
         (_, unexpected) => panic!("unexpected load error variant: {unexpected:?}"),
     }
@@ -587,16 +621,62 @@ fn loaded_test_classifier_propagates_test_run_and_output_length_and_unknown_verd
     assert_implements_std_error(&unknown_verdict);
 }
 
+fn load_via_production_trait<Loader: SchedClassifierLoader>(
+    loader: &Loader,
+    object_bytes: EbpfObjectBytes<'_>,
+    program_name: &ProgramName,
+) -> BpfLoaderResult<Loader::LoadedClassifier> {
+    loader.load_classifier(object_bytes, program_name)
+}
+
 // spec: architecture.md §1, spec: architecture.md §2
 #[test]
-fn production_loaded_sched_classifier_rejects_truncated_elf_before_any_syscall() {
+fn production_sched_classifier_loader_supports_static_dispatch_fakes() {
+    let object_bytes = EbpfObjectBytes::try_from(SAMPLE_ELF_BYTES).expect("valid ELF prefix");
+    let program_name = ProgramName::try_from(SAMPLE_PROGRAM_NAME).expect("valid program name");
+    let fake_loader = FakeTestBackend::new(
+        FakeLoadBehavior::Succeed,
+        FakeTestRunBehavior::Return {
+            return_value: u32::from(TcxVerdict::Pass),
+            duration: Duration::ZERO,
+            output_packet: None,
+        },
+    );
+
+    let loaded = load_via_production_trait(&fake_loader, object_bytes, &program_name)
+        .expect("static-dispatch production trait load must succeed with fake");
+    assert_eq!(loaded, program_name);
+
+    let recorded = fake_loader
+        .recorded_loads
+        .lock()
+        .expect("fake load recorder lock should not be poisoned");
+    assert_eq!(
+        recorded.as_slice(),
+        &[RecordedLoadCall {
+            object_bytes: SAMPLE_ELF_BYTES.to_vec(),
+            program_name,
+        }]
+    );
+}
+
+// spec: architecture.md §1, spec: architecture.md §2
+#[test]
+fn production_aya_sched_classifier_loader_rejects_truncated_elf_with_typed_source() {
     let truncated_elf =
         EbpfObjectBytes::try_from(b"\x7fELF\x02\x01\x01\x00".as_slice()).expect("valid ELF magic");
     let program_name = ProgramName::try_from(SAMPLE_PROGRAM_NAME).expect("valid program name");
 
-    let error = LoadedSchedClassifier::load(truncated_elf, &program_name)
+    let error = load_via_production_trait(&AyaSchedClassifierLoader, truncated_elf, &program_name)
         .expect_err("truncated ELF must fail before any kernel BPF syscall");
     assert!(matches!(error, BpfLoaderError::EbpfLoadFailed { .. }));
+    assert!(
+        error
+            .source()
+            .and_then(|source| source.downcast_ref::<EbpfError>())
+            .is_some(),
+        "truncated ELF failure must preserve typed aya::EbpfError source"
+    );
     assert_implements_std_error(&error);
 
     let backend_error = LoadedTestClassifier::load(AyaTestBackend, truncated_elf, &program_name)
