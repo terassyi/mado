@@ -8,13 +8,15 @@ default:
 check:
     cargo check --workspace --all-targets --locked
 
-# Format all workspace Rust code.
+# Format all workspace and standalone ebpf Rust code.
 format:
     cargo fmt --all
+    cargo fmt --manifest-path ebpf/Cargo.toml
 
-# Check formatting without modifying files.
+# Check formatting without modifying files (workspace + standalone ebpf crate).
 format-check:
     cargo fmt --all -- --check
+    cargo fmt --manifest-path ebpf/Cargo.toml -- --check
 
 # Run Clippy with -D warnings (default features).
 lint-default:
@@ -70,6 +72,14 @@ test-doc-fips:
 
 # Run all workspace doctests (default + FIPS).
 test-doc: test-doc-default test-doc-fips
+
+# Build the standalone mado-ebpf AOT ELF artifact (bpfel-unknown-none).
+build-ebpf:
+    cargo xtask build-ebpf
+
+# Build mado-ebpf AOT and run privileged L2A BPF_PROG_TEST_RUN integration tests (requires CAP_SYS_ADMIN / CAP_BPF).
+test-ebpf: build-ebpf
+    cargo test -p mado-bpf-loader --test l2a_bpf_prog_test_run --locked -- --ignored
 
 # Verify 5-binary Cargo dependency boundaries (direct + transitive via cargo tree).
 check-boundaries:
