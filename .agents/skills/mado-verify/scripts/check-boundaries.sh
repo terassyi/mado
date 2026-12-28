@@ -30,7 +30,7 @@ check_package() {
   fi
 
   local deps_output
-  if ! deps_output="$(cargo tree -p "$pkg" --all-features -e normal,build --prefix none --format '{p}')"; then
+  if ! deps_output="$(cargo tree --locked -p "$pkg" --all-features -e normal,build --prefix none --format '{p}')"; then
     echo "ERROR: [$pkg] failed to inspect dependency graph via cargo tree." >&2
     violations=$((violations + 1))
     return 0
@@ -41,7 +41,7 @@ check_package() {
     # Match exact crate name at start of line (e.g. "kube v0.98.0 ...")
     if printf '%s\n' "$deps_output" | awk -v d="$dep" '$1 == d { found=1 } END { exit !found }'; then
       echo "ERROR: [$pkg] forbidden dependency detected (direct or transitive): $dep" >&2
-      cargo tree -p "$pkg" -e normal,build -i "$dep" >&2 || true
+      cargo tree --locked -p "$pkg" -e normal,build -i "$dep" >&2 || true
       violations=$((violations + 1))
     fi
   done
