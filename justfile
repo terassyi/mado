@@ -81,6 +81,10 @@ build-ebpf:
 test-ebpf: build-ebpf
     cargo test -p mado-bpf-loader --test l2a_bpf_prog_test_run --locked -- --ignored
 
+# Run Kani formal verification proofs for mado-ebpf-common (requires cargo-kani 0.69.0).
+verify-kani:
+    cargo run --locked --package xtask -- verify-kani
+
 # Verify 5-binary Cargo dependency boundaries (direct + transitive via cargo tree).
 check-boundaries:
     bash .agents/skills/mado-verify/scripts/check-boundaries.sh
@@ -101,5 +105,5 @@ ci-lint: check-toolchain-sync
     actionlint
     shellcheck .agents/skills/mado-verify/scripts/check-boundaries.sh
 
-# Run full local CI verification suite (matches GitHub Actions CI).
+# Run full local CI verification suite (standalone `test-ebpf` and `verify-kani` run in dedicated jobs / explicitly).
 ci: format-check check-boundaries lint doc test test-fips test-doc ci-lint

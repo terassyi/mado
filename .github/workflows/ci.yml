@@ -29,6 +29,7 @@ jobs:
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
       ebpf: ${{ steps.filter.outputs.ebpf }}
+      formal_kani: ${{ steps.filter.outputs.formal_kani }}
       docker: ${{ steps.filter.outputs.docker }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -75,6 +76,18 @@ jobs:
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - 'justfile'
+              - '.github/workflows/ci.yml'
+            formal_kani:
+              - 'ebpf-common/**'
+              - 'formal/kani-bundle.sha256'
+              - 'xtask/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'justfile'
+              - 'aqua.yaml'
+              - 'aqua-checksums.json'
               - '.github/workflows/ci.yml'
             docker:
               - 'Dockerfile'
@@ -301,6 +314,91 @@ jobs:
           fi
           sudo --preserve-env=MADO_EBPF_OBJECT_PATH "${test_binary}" --ignored
 
+  formal-kani:
+    name: Kani Formal Verification (mado-ebpf-common)
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.formal_kani == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      KANI_VERSION: "0.69.0"
+      KANI_BUNDLE_ARCHIVE: kani-0.69.0-x86_64-unknown-linux-gnu.tar.gz
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: formal-kani
+          cache-bin: false
+
+      - name: Cache Kani 0.69.0 binaries and bundle archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/bin/kani
+            ~/.cargo/bin/cargo-kani
+            ~/.cache/mado/kani/${{ env.KANI_BUNDLE_ARCHIVE }}
+          key: kani-${{ env.KANI_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('formal/kani-bundle.sha256') }}
+
+      - name: Install kani-verifier 0.69.0 if missing from cache
+        run: |
+          set -euo pipefail
+          if [ ! -x "${HOME}/.cargo/bin/kani" ] || [ ! -x "${HOME}/.cargo/bin/cargo-kani" ]; then
+            cargo install --locked --version "${KANI_VERSION}" kani-verifier
+          fi
+
+      - name: Verify Kani bundle checksum, run setup, and verify binary version
+        run: |
+          set -euo pipefail
+          cache_dir="${HOME}/.cache/mado/kani"
+          archive="${cache_dir}/${KANI_BUNDLE_ARCHIVE}"
+          mkdir -p "${cache_dir}"
+          if [ ! -f "${archive}" ]; then
+            tmpdir="$(mktemp -d "${cache_dir}/.download.XXXXXX")"
+            trap 'rm -rf "${tmpdir}"' EXIT
+            downloaded_archive="${tmpdir}/${KANI_BUNDLE_ARCHIVE}"
+            curl -fsSL \
+              "https://github.com/model-checking/kani/releases/download/kani-${KANI_VERSION}/${KANI_BUNDLE_ARCHIVE}" \
+              -o "${downloaded_archive}"
+            (cd "${tmpdir}" && sha256sum -c "${GITHUB_WORKSPACE}/formal/kani-bundle.sha256")
+            mv "${downloaded_archive}" "${archive}"
+          fi
+          (cd "${cache_dir}" && sha256sum -c "${GITHUB_WORKSPACE}/formal/kani-bundle.sha256")
+          cargo kani setup --use-local-bundle "${archive}"
+          matches_kani_version() {
+            case "$1" in
+              *" ${KANI_VERSION} "*|*" ${KANI_VERSION}") return 0 ;;
+              *) return 1 ;;
+            esac
+          }
+          kani_version="$("${HOME}/.cargo/bin/kani" --version)"
+          cargo_kani_version="$(cargo kani --version)"
+          echo "${kani_version}"
+          echo "${cargo_kani_version}"
+          if ! matches_kani_version "${kani_version}" || ! matches_kani_version "${cargo_kani_version}"; then
+            echo "error: expected Kani version ${KANI_VERSION}" >&2
+            exit 1
+          fi
+
+      - name: Run Kani formal verification proofs
+        run: just verify-kani
+
+      - name: Verify Cargo.lock was not modified by Kani
+        run: git diff --exit-code Cargo.lock
+
   docker:
     name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
     needs: changes
@@ -397,6 +495,7 @@ jobs:
       - test
       - fips
       - ebpf-l2a
+      - formal-kani
       - docker
     if: always()
     runs-on: ubuntu-24.04
@@ -409,6 +508,7 @@ jobs:
           RESULT_TEST: ${{ needs.test.result }}
           RESULT_FIPS: ${{ needs.fips.result }}
           RESULT_EBPF_L2A: ${{ needs.ebpf-l2a.result }}
+          RESULT_FORMAL_KANI: ${{ needs.formal-kani.result }}
           RESULT_DOCKER: ${{ needs.docker.result }}
         run: |
           set -euo pipefail
@@ -422,6 +522,7 @@ jobs:
             "test:${RESULT_TEST}" \
             "fips:${RESULT_FIPS}" \
             "ebpf-l2a:${RESULT_EBPF_L2A}" \
+            "formal-kani:${RESULT_FORMAL_KANI}" \
             "docker:${RESULT_DOCKER}"; do
             job="${pair%%:*}"
             result="${pair#*:}"

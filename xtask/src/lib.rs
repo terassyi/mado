@@ -3,16 +3,24 @@
 //! `docs/design/datapath-and-ebpf.md §0`, `docs/development/roadmap.md §2`).
 //!
 //! Pure CLI argument parsing ([`parse_command`]), deterministic artifact path
-//! resolution ([`ebpf_artifact_path`]), and build command construction
-//! ([`EbpfBuildSpecification`]) are separated from process and filesystem
-//! execution ([`EbpfBuildRunner`] / [`build_ebpf`]) so they can be verified
-//! hermetically in L1 tests.
+//! resolution ([`ebpf_artifact_path`]), eBPF build command construction
+//! ([`EbpfBuildSpecification`]), and Kani verification command construction
+//! ([`KaniVerificationSpecification`]) are separated from process and
+//! filesystem execution ([`EbpfBuildRunner`] / [`build_ebpf`], [`KaniRunner`] /
+//! [`verify_kani`]) so they can be verified hermetically in L1 tests.
 
 #![forbid(unsafe_code)]
+
+mod kani;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+pub use kani::{
+    CargoPackageName, CargoPackageNameErrorKind, KaniRunner, KaniVerificationSpecification,
+    ProcessFailureStatus, verify_kani, verify_kani_with_runner,
+};
 
 const EBPF_CRATE_DIRECTORY: &str = "ebpf";
 const EBPF_MANIFEST_FILE_NAME: &str = "Cargo.toml";
@@ -23,13 +31,15 @@ const EBPF_DEBUG_PROFILE_DIRECTORY: &str = "debug";
 const EBPF_RELEASE_PROFILE_DIRECTORY: &str = "release";
 const EBPF_BINARY_NAME: &str = "mado-ebpf";
 const BUILD_EBPF_SUBCOMMAND: &str = "build-ebpf";
+const VERIFY_KANI_SUBCOMMAND: &str = "verify-kani";
 const RELEASE_FLAG: &str = "--release";
 const RUSTUP_PROGRAM: &str = "rustup";
 
-/// Environment variables stripped from the child `rustup` invocation so host
+/// Environment variables stripped from child toolchain invocations (`rustup`
+/// for eBPF AOT builds and `cargo kani` for formal verification) so host
 /// toolchain overrides and host-targeted `RUSTFLAGS` (such as `-fuse-ld=mold`)
-/// never leak into `bpfel-unknown-none` AOT compilation.
-const STRIPPED_BUILD_ENVIRONMENT_VARIABLES: [&str; 6] = [
+/// never leak into target compilation.
+pub(crate) const STRIPPED_BUILD_ENVIRONMENT_VARIABLES: [&str; 6] = [
     "RUSTUP_TOOLCHAIN",
     "CARGO",
     "RUSTC",
@@ -74,27 +84,71 @@ pub enum XtaskCommand {
         /// Build profile selecting debug or release artifact output.
         profile: BuildProfile,
     },
+    /// Run Kani formal verification proofs for `mado-ebpf-common`.
+    VerifyKani,
 }
 
 /// Fail-closed errors returned by `xtask` parsing and command execution.
 #[derive(Debug, thiserror::Error)]
 pub enum XtaskError {
     /// No subcommand was provided on the command line.
-    #[error("missing xtask subcommand (supported: `build-ebpf [--release]`)")]
+    #[error("missing xtask subcommand (supported: `build-ebpf [--release]`, `verify-kani`)")]
     MissingSubcommand,
 
     /// An unrecognized subcommand was provided.
-    #[error("unknown xtask subcommand `{subcommand}` (supported: `build-ebpf`)")]
+    #[error("unknown xtask subcommand `{subcommand}` (supported: `build-ebpf`, `verify-kani`)")]
     UnknownSubcommand {
         /// Unrecognized subcommand token supplied by the caller.
         subcommand: String,
     },
 
     /// An unrecognized or unexpected flag was provided to a valid subcommand.
-    #[error("unknown or unexpected flag `{flag}` for `build-ebpf` (supported: `--release`)")]
+    #[error(
+        "unknown or unexpected flag `{flag}` (supported: `build-ebpf [--release]`, `verify-kani`)"
+    )]
     UnknownFlag {
         /// Unrecognized flag token supplied by the caller.
         flag: String,
+    },
+
+    /// A Cargo package name failed validation before command construction.
+    #[error("invalid Cargo package name: {reason}")]
+    InvalidCargoPackageName {
+        /// Diagnostic reason describing why the package name was rejected.
+        reason: CargoPackageNameErrorKind,
+    },
+
+    /// Kani formal verification exited unsuccessfully.
+    #[error("Kani verification failed for package `{package_name}` ({failure_status})")]
+    KaniVerificationFailed {
+        /// Validated Cargo package name passed to `cargo kani`.
+        package_name: CargoPackageName,
+        /// Non-success termination status reported by `cargo kani`.
+        failure_status: ProcessFailureStatus,
+    },
+
+    /// One or more Kani `cover` properties were not satisfied despite exit
+    /// status 0.
+    #[error(
+        "Kani cover properties not fully satisfied for package `{package_name}`: {satisfied} of {total} satisfied"
+    )]
+    KaniCoverNotSatisfied {
+        /// Validated Cargo package name passed to `cargo kani`.
+        package_name: CargoPackageName,
+        /// Number of satisfied cover properties reported in the summary.
+        satisfied: u64,
+        /// Total number of cover properties reported in the summary.
+        total: u64,
+    },
+
+    /// Kani stdout could not be parsed to verify cover property satisfaction
+    /// (or reported no cover summaries).
+    #[error("invalid Kani verification output for package `{package_name}`: {reason}")]
+    KaniOutputInvalid {
+        /// Validated Cargo package name passed to `cargo kani`.
+        package_name: CargoPackageName,
+        /// Diagnostic reason explaining why cover verification failed closed.
+        reason: String,
     },
 
     /// Reading or parsing the pinned nightly channel from
@@ -271,10 +325,10 @@ impl EbpfBuildRunner for ProcessEbpfBuildRunner {
 /// # Errors
 ///
 /// - [`XtaskError::MissingSubcommand`] if `arguments` yields no items.
-/// - [`XtaskError::UnknownSubcommand`] if the first argument is not
-///   `build-ebpf`.
+/// - [`XtaskError::UnknownSubcommand`] if the first argument is neither
+///   `build-ebpf` nor `verify-kani`.
 /// - [`XtaskError::UnknownFlag`] if any argument following `build-ebpf` is not
-///   a single `--release` flag.
+///   a single `--release` flag, or if any extra argument follows `verify-kani`.
 ///
 /// # Examples
 ///
@@ -296,6 +350,9 @@ impl EbpfBuildRunner for ProcessEbpfBuildRunner {
 ///         profile: BuildProfile::Release,
 ///     }
 /// );
+///
+/// let kani_command = parse_command(["verify-kani"])?;
+/// assert_eq!(kani_command, XtaskCommand::VerifyKani);
 /// # Ok::<(), xtask::XtaskError>(())
 /// ```
 pub fn parse_command<Arguments, Item>(arguments: Arguments) -> Result<XtaskCommand>
@@ -309,28 +366,35 @@ where
     };
 
     let subcommand = subcommand_argument.as_ref();
-    if subcommand != BUILD_EBPF_SUBCOMMAND {
-        return Err(XtaskError::UnknownSubcommand {
-            subcommand: subcommand.to_owned(),
-        });
-    }
-
-    match (argument_iterator.next(), argument_iterator.next()) {
-        (None, _) => Ok(XtaskCommand::BuildEbpf {
-            profile: BuildProfile::Debug,
-        }),
-        (Some(flag_argument), None) if flag_argument.as_ref() == RELEASE_FLAG => {
-            Ok(XtaskCommand::BuildEbpf {
-                profile: BuildProfile::Release,
-            })
-        }
-        (Some(flag_argument), Some(extra_argument)) if flag_argument.as_ref() == RELEASE_FLAG => {
-            Err(XtaskError::UnknownFlag {
+    match subcommand {
+        BUILD_EBPF_SUBCOMMAND => match (argument_iterator.next(), argument_iterator.next()) {
+            (None, _) => Ok(XtaskCommand::BuildEbpf {
+                profile: BuildProfile::Debug,
+            }),
+            (Some(flag_argument), None) if flag_argument.as_ref() == RELEASE_FLAG => {
+                Ok(XtaskCommand::BuildEbpf {
+                    profile: BuildProfile::Release,
+                })
+            }
+            (Some(flag_argument), Some(extra_argument))
+                if flag_argument.as_ref() == RELEASE_FLAG =>
+            {
+                Err(XtaskError::UnknownFlag {
+                    flag: extra_argument.as_ref().to_owned(),
+                })
+            }
+            (Some(flag_argument), _) => Err(XtaskError::UnknownFlag {
+                flag: flag_argument.as_ref().to_owned(),
+            }),
+        },
+        VERIFY_KANI_SUBCOMMAND => match argument_iterator.next() {
+            None => Ok(XtaskCommand::VerifyKani),
+            Some(extra_argument) => Err(XtaskError::UnknownFlag {
                 flag: extra_argument.as_ref().to_owned(),
-            })
-        }
-        (Some(flag_argument), _) => Err(XtaskError::UnknownFlag {
-            flag: flag_argument.as_ref().to_owned(),
+            }),
+        },
+        _ => Err(XtaskError::UnknownSubcommand {
+            subcommand: subcommand.to_owned(),
         }),
     }
 }
