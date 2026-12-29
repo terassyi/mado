@@ -1,4 +1,4 @@
-//! Standalone envtest v1.37 harness for Kubernetes L2B integration tests.
+//! Standalone envtest harness for Kubernetes L2B integration tests.
 //!
 //! spec: docs/development/roadmap.md §4 (M0.3)
 //! spec: docs/development/testing.md §1, §3.1

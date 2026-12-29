@@ -65,6 +65,7 @@ jobs:
               - 'controller/**'
               - 'ctl/**'
               - 'xtask/**'
+              - 'tests/envtest/**'
               - '.agents/skills/mado-verify/**'
               - '.github/workflows/ci.yml'
               - 'aqua.yaml'
@@ -105,9 +106,9 @@ jobs:
               - 'aqua-checksums.json'
               - '.github/workflows/ci.yml'
             envtest_l2b:
-              - 'test-support/envtest/**'
-              - 'tests/envtest-v1.37.0.sha512'
+              - 'tests/envtest/**'
               - 'Cargo.toml'
+              - 'Cargo.lock'
               - 'rust-toolchain.toml'
               - '.cargo/**'
               - 'justfile'
@@ -142,6 +143,8 @@ jobs:
               - 'justfile'
               - 'rust-toolchain.toml'
               - 'Dockerfile'
+              - 'Cargo.toml'
+              - 'tests/envtest/envtest.sha512'
               - '.agents/skills/mado-verify/scripts/**'
 
   ci-lint:
@@ -449,13 +452,10 @@ jobs:
         run: just verify-tla
 
   envtest-l2b:
-    name: Envtest v1.37 L2B Harness & Smoke Test
+    name: Envtest L2B Harness & Smoke Test
     needs: changes
     if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.envtest_l2b == 'true'
     runs-on: ubuntu-24.04
-    env:
-      ENVTEST_VERSION: envtest-v1.37.0
-      ENVTEST_ARCHIVE: envtest-v1.37.0-linux-amd64.tar.gz
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -472,24 +472,45 @@ jobs:
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup toolchain install --no-self-update && rustc --version --verbose
 
+      - name: Resolve envtest version and archive from checksum file
+        id: envtest-meta
+        run: |
+          set -euo pipefail
+          checksum_file="${GITHUB_WORKSPACE}/tests/envtest/envtest.sha512"
+          if [ "$(wc -l < "${checksum_file}")" -ne 1 ]; then
+            echo "error: ${checksum_file} must contain exactly one line" >&2
+            exit 1
+          fi
+          line="$(cat "${checksum_file}")"
+          if [[ ! "${line}" =~ ^[0-9a-f]{128}[[:space:]][[:space:]](envtest-v([0-9]+\.[0-9]+\.[0-9]+)-linux-amd64\.tar\.gz)$ ]]; then
+            echo "error: unexpected format in ${checksum_file}: ${line}" >&2
+            exit 1
+          fi
+          archive="${BASH_REMATCH[1]}"
+          version="envtest-v${BASH_REMATCH[2]}"
+          echo "archive=${archive}" >> "${GITHUB_OUTPUT}"
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: "test-support/envtest -> target"
           key: envtest-l2b
 
-      - name: Cache envtest v1.37.0 archive
+      - name: Cache envtest archive
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: ~/.cache/mado/envtest/${{ env.ENVTEST_ARCHIVE }}
-          key: ${{ env.ENVTEST_VERSION }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/envtest-v1.37.0.sha512') }}
+          path: ~/.cache/mado/envtest/${{ steps.envtest-meta.outputs.archive }}
+          key: ${{ steps.envtest-meta.outputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/envtest/envtest.sha512') }}
 
-      - name: Download, verify SHA-512, and extract envtest v1.37.0 assets
+      - name: Download, verify SHA-512, and extract envtest assets
+        env:
+          ENVTEST_VERSION: ${{ steps.envtest-meta.outputs.version }}
+          ENVTEST_ARCHIVE: ${{ steps.envtest-meta.outputs.archive }}
         run: |
           set -euo pipefail
           cache_dir="${HOME}/.cache/mado/envtest"
           archive="${cache_dir}/${ENVTEST_ARCHIVE}"
-          checksum_file="${GITHUB_WORKSPACE}/tests/envtest-v1.37.0.sha512"
+          checksum_file="${GITHUB_WORKSPACE}/tests/envtest/envtest.sha512"
           mkdir -p "${cache_dir}"
           if [ ! -f "${archive}" ]; then
             tmpdir="$(mktemp -d "${cache_dir}/.download.XXXXXX")"
@@ -526,13 +547,13 @@ jobs:
           esac
           echo "KUBEBUILDER_ASSETS=${asset_dirs[0]}" >> "${GITHUB_ENV}"
 
-      - name: Lint mado-envtest (fmt, clippy, rustdoc, zero-ring)
+      - name: Lint mado-envtest (version sync, clippy, rustdoc, zero-ring)
         run: just lint-envtest
 
       - name: Run mado-envtest unit and doctests
         run: just test-envtest-unit
 
-      - name: Run envtest v1.37 L2B API server smoke test
+      - name: Run envtest L2B API server smoke test
         run: just test-envtest
 
   docker:

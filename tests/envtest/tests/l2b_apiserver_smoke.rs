@@ -1,4 +1,4 @@
-//! L2B smoke test for the standalone Kubernetes v1.37 envtest control plane.
+//! L2B smoke test for the Kubernetes envtest control plane.
 //!
 //! spec: docs/development/roadmap.md §4 (M0.3)
 //! spec: docs/spec/crds.md §4.3
@@ -12,8 +12,45 @@ use mado_envtest::{EnvtestAssets, EnvtestControlPlane};
 
 const SMOKE_NAMESPACE_NAME: &str = "mado-envtest-smoke";
 const SMOKE_CONFIG_MAP_NAME: &str = "mado-envtest-smoke-config";
+const ENVTEST_CHECKSUM_FILE: &str = include_str!("../envtest.sha512");
+
+fn expected_kubernetes_major_minor() -> Result<(&'static str, &'static str), String> {
+    let checksum_line = ENVTEST_CHECKSUM_FILE.trim();
+    let archive_name = checksum_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or_else(|| format!("missing archive name in envtest.sha512: `{checksum_line}`"))?;
+    let version_part = archive_name
+        .strip_prefix("envtest-v")
+        .and_then(|rest| rest.strip_suffix("-linux-amd64.tar.gz"))
+        .ok_or_else(|| format!("unexpected envtest archive name: `{archive_name}`"))?;
+    let mut segments = version_part.split('.');
+    let major = segments
+        .next()
+        .ok_or_else(|| format!("missing major version in `{version_part}`"))?;
+    let minor = segments
+        .next()
+        .ok_or_else(|| format!("missing minor version in `{version_part}`"))?;
+    let patch = segments
+        .next()
+        .ok_or_else(|| format!("missing patch version in `{version_part}`"))?;
+    if segments.next().is_some()
+        || !major.bytes().all(|byte| byte.is_ascii_digit())
+        || !minor.bytes().all(|byte| byte.is_ascii_digit())
+        || !patch.bytes().all(|byte| byte.is_ascii_digit())
+        || major.is_empty()
+        || minor.is_empty()
+        || patch.is_empty()
+    {
+        return Err(format!(
+            "invalid semantic version in envtest archive name: `{archive_name}`"
+        ));
+    }
+    Ok((major, minor))
+}
 
 async fn verify_control_plane_smoke(control_plane: &EnvtestControlPlane) -> Result<(), String> {
+    let (expected_major, expected_minor) = expected_kubernetes_major_minor()?;
     let config = control_plane.kube_config();
     if config.accept_invalid_certs {
         return Err("kube_config must not accept invalid TLS certificates".to_owned());
@@ -43,16 +80,18 @@ async fn verify_control_plane_smoke(control_plane: &EnvtestControlPlane) -> Resu
         .apiserver_version()
         .await
         .map_err(|error| format!("failed to query API server version: {error}"))?;
-    let is_minor_thirty_seven = version_info.minor == "37" || version_info.minor.starts_with("37+");
-    if version_info.major != "1" || !is_minor_thirty_seven {
+    let expected_minor_prefix = format!("{expected_minor}+");
+    let minor_matches = version_info.minor == expected_minor
+        || version_info.minor.starts_with(&expected_minor_prefix);
+    if version_info.major != expected_major || !minor_matches {
         return Err(format!(
-            "expected Kubernetes v1.37, got {}.{}",
+            "expected Kubernetes v{expected_major}.{expected_minor}, got {}.{}",
             version_info.major, version_info.minor
         ));
     }
 
     verify_namespace_and_config_map_round_trip(&client).await?;
-    verify_v1_37_ga_api_discovery(&client).await?;
+    verify_required_ga_api_discovery(&client).await?;
     verify_invalid_token_is_rejected(control_plane).await?;
 
     Ok(())
@@ -110,7 +149,7 @@ async fn verify_namespace_and_config_map_round_trip(client: &kube::Client) -> Re
     Ok(())
 }
 
-async fn verify_v1_37_ga_api_discovery(client: &kube::Client) -> Result<(), String> {
+async fn verify_required_ga_api_discovery(client: &kube::Client) -> Result<(), String> {
     let api_groups = client
         .list_api_groups()
         .await
@@ -190,8 +229,8 @@ async fn verify_invalid_token_is_rejected(
 }
 
 #[tokio::test]
-#[ignore = "requires KUBEBUILDER_ASSETS with etcd and kube-apiserver v1.37.0"]
-async fn envtest_v1_37_apiserver_smoke_test() {
+#[ignore = "requires KUBEBUILDER_ASSETS pointing to pinned envtest etcd and kube-apiserver"]
+async fn envtest_apiserver_smoke_test() {
     let assets = EnvtestAssets::from_environment()
         .expect("KUBEBUILDER_ASSETS must point to envtest binaries");
     let control_plane = EnvtestControlPlane::start(&assets)

@@ -258,7 +258,7 @@ fn kube_apiserver_arguments_enforce_loopback_rbac_and_no_runtime_config() {
         !arguments
             .iter()
             .any(|argument| argument.starts_with("--runtime-config")),
-        "kube-apiserver must not pass --runtime-config when verifying v1.37 GA APIs: {arguments:?}"
+        "kube-apiserver must not pass --runtime-config when verifying GA APIs: {arguments:?}"
     );
 }
 
