@@ -6,6 +6,7 @@
 .claude/
 .cache/
 ebpf/
+test-support/
 docs/
 **/*.md
 aqua.yaml

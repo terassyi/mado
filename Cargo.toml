@@ -14,7 +14,7 @@ members = [
     "ctl",
     "xtask",
 ]
-exclude = ["ebpf"]
+exclude = ["ebpf", "test-support/envtest"]
 
 [workspace.package]
 version = "0.1.0"
