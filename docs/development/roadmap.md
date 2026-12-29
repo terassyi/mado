@@ -13,7 +13,7 @@
 | **対象 Kubernetes** | **最新安定版 K8s 単一バージョン（v1.37+ GA: `PodCertificateRequest`・`ClusterTrustBundle`・`MutatingAdmissionPolicy`）**のみを CI / E2E 対象とする |
 | **実装スタック** | Pure Rust：**`aya` / `aya-ebpf`**（eBPF）＋ **`kube-rs`**（K8s CRD / Controller / Watch / `ClusterProfile`）＋ **`quinn` / `h3` / `rustls`**（`aws-lc-rs` / `aws-lc-fips`） |
 | **ビルド & CI 高速化（最優先）** | **`mold`** リンカ ＋ **`sccache` / `Swatinem/rust-cache`** ＋ **`cargo-nextest`** ＋ **`cargo-chef`**（Docker）＋ 変更パス別 CI |
-| **テスト戦略（TDD）** | 形式検証 **TLA+（or Quint）**・**Kani** ／ 単体 **`rstest`**（テーブルドリブン）・`proptest` ／ eBPF **`rstest` × `BPF_PROG_TEST_RUN`** ／ K8s **`setup-envtest`（実 `kube-apiserver`+`etcd`）× `kube-rs`** |
+| **テスト戦略（TDD）** | 形式検証 **TLA+**・**Kani** ／ 単体 **`rstest`**（テーブルドリブン）・`proptest` ／ eBPF **`rstest` × `BPF_PROG_TEST_RUN`** ／ K8s **`setup-envtest`（実 `kube-apiserver`+`etcd`）× `kube-rs`** |
 | **結合テスト / E2E** | **L3A**: Linux 6.7+ `netns` データパス結合 ／ **L3B-1**: 最新 K8s `kind` **シングルクラスタ**（+ FRR） ／ **L3B-2**: 最新 K8s `kind` **マルチクラスタ**（+ `ClusterProfile` + FRR） |
 | **初期実装（v0.1.0）から省くもの** | ① **実機 NIC / 実 ToR ハードウェアテスト**（仮想 `netns` / `kind` / FRR で完結）<br>② **SPIFFE 実体実装 & SPIRE E2E**（後載せ可能な CRD スキーマ・`IdentityProvider` Trait・独立 `RootCertStore` ピニングは v0.1.0 で確立し、`SpiffeWorkloadAPI` 実装は **v0.2+** へ分離）<br>③ **`PlaintextOptOut` 高速パス**（ADR 0007: 標準 Geneve RFC 8926 + 3 ステップ HTTP/3 `REKEY` — v0.1.0 は純粋 RFC 9484 QUIC 一本化＋Router BPF 基盤・Gateway Trait 境界を確立し、高速パス実装は **v0.2+** へ分離、ADR 0008） |
 
@@ -41,7 +41,7 @@ mado/
 │   ├── spec/                   # 領域別仕様 v3.0 (README / architecture / datapath / security-auth / crds / operations)
 │   ├── design/                 # 実装デザインドキュメント
 │   └── development/            # roadmap / code-style / design-principles / testing / git-workflow / agent-workflow / review-orchestration / ADR
-├── formal/                     # M1: TLA+ (or Quint) 3大プロトコル形式仕様 (v0.1.0)
+├── formal/                     # M1: TLA+ 3大プロトコル形式仕様 (v0.1.0)
 ├── ebpf-common/                # package = "mado-ebpf-common" (no_std / 依存0 / Kani対象)
 ├── ebpf/                       # package = "mado-ebpf" (aya-ebpf / Linux >= 6.7専用)
 ├── proto/                      # package = "mado-proto" (純粋ロジック / 非同期0 / rstest+Kani最速)
@@ -66,7 +66,7 @@ mado/
 
 | 層 | 対象 | ツール / 方式 | 実行タイミング |
 |---|---|---|---|
-| **L0 形式証明** | 分散プロトコル / ABI・認可 | **TLA+（or Quint）** ＋ **Kani** | PR 毎（モデル/契約変更時） |
+| **L0 形式証明** | 分散プロトコル / ABI・認可 | **TLA+** ＋ **Kani** | PR 毎（モデル/契約変更時） |
 | **L1 単体** | `proto`・状態機械・純粋検証 | **`rstest`（テーブルドリブン）** ＋ `proptest` | 常時（1〜2 秒） |
 | **L2A eBPF 単体** | `aya-ebpf` 各プログラム | **`rstest` × `BPF_PROG_TEST_RUN`**（Linux 6.7+） | PR 毎（数秒） |
 | **L2B K8s API 単体** | Controller / CEL・AdmissionPolicy / CSR / Watch | **`setup-envtest`（実 `kube-apiserver`+`etcd`）× `kube-rs`** | PR 毎（十数秒） |
@@ -85,7 +85,7 @@ mado/
   - *先行テスト (Red)*: 全メンバービルド・`clippy -D warnings`・`aws-lc-fips` feature ビルド・キャッシュヒット検証。
 - **M0.2 Linux 6.7+ `aya` テストハーネス**: `netkit` + `TCX` + `rstest` × `BPF_PROG_TEST_RUN` の最小実行環境。
   - *先行テスト (Red)*: ダミー `aya` `TCX` プログラムが `BPF_PROG_TEST_RUN` で `TCX_PASS` を返す `rstest`。
-- **M0.3 形式検証 & `setup-envtest` ハーネス**: TLA+/Quint・`kani`・`proptest` CI ゲート ＋ 最新 K8s 版 `setup-envtest` × `kube-rs` フィクスチャ。
+- **M0.3 形式検証 & `setup-envtest` ハーネス**: TLA+・`kani`・`proptest` CI ゲート ＋ 最新 K8s 版 `setup-envtest` × `kube-rs` フィクスチャ。
   - *先行テスト (Red)*: 意図的に壊した TLA+/Kani 不変条件が確実に Red になるスモーク ＋ `setup-envtest` API 接続確認。
 - **M0.4 `ebpf-common` ABI 契約**: Host / Router 共有の `no_std` 型定義（`FlowTupleIpv4/Ipv6`・`RoutePolicyDataIpv4/Ipv6`・`PodEndpointIdentity`・`PodEndpointInfo`・`RoutePolicyEntry`・`RouterFlowEntry`・`RouterSlotState`・`MetricsKey/Value`）。
   - *先行証明 (Kani)*: 全構造体のサイズ・アライメント・明示パディング・不正フラグ境界の無パニック検証。

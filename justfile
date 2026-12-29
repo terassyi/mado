@@ -85,6 +85,13 @@ test-ebpf: build-ebpf
 verify-kani:
     cargo run --locked --package xtask -- verify-kani
 
+# Run TLA+ v1.7.4 smoke model checks inside the pinned Docker container (requires Docker).
+verify-tla:
+    cargo run --locked --package xtask -- verify-tla
+
+# Run all standalone formal verification checks (Kani + TLA+).
+verify-formal: verify-kani verify-tla
+
 # Verify 5-binary Cargo dependency boundaries (direct + transitive via cargo tree).
 check-boundaries:
     bash .agents/skills/mado-verify/scripts/check-boundaries.sh
@@ -105,5 +112,5 @@ ci-lint: check-toolchain-sync
     actionlint
     shellcheck .agents/skills/mado-verify/scripts/check-boundaries.sh
 
-# Run full local CI verification suite (standalone `test-ebpf` and `verify-kani` run in dedicated jobs / explicitly).
+# Run full local CI verification suite (standalone `test-ebpf`, `verify-kani`, and `verify-tla` run in dedicated jobs / explicitly).
 ci: format-check check-boundaries lint doc test test-fips test-doc ci-lint
