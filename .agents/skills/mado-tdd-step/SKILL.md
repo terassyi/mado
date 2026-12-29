@@ -16,6 +16,7 @@ description: >-
 1. **対象ステップの前提確認 & 最小粒度分割**
    - `docs/development/roadmap.md` で対象ステップの先行テスト／証明 (Red) を読む。
    - 対応する `docs/spec/*.md` の必須不変条件・境界値と 5 バイナリ禁止依存（`AGENTS.md` §4）を確認する。
+   - **ロードマップ整合 & 単一正本チェック**: ディレクトリ配置・`Cargo.toml` の `members`/`exclude`・`[workspace.dependencies]` 集中管理が `docs/development/roadmap.md §2` および `docs/development/code-style.md §1` に一致することを確認する（新規トップレベルディレクトリや別 `Cargo.lock` の暗黙追加を禁止）。外部ツール／Kubernetes バージョンの正本は 1 箇所（`formal/*.sha256` や `tests/envtest/envtest.sha512` 等＋ `justfile` 同期検査）とし、`ci.yml` へバージョン文字列をハードコードしない。正本ドキュメント間に矛盾を見つけた場合は、Gate A 承認前に先に指摘する。
    - v0.1.0 スコープ外（SPIFFE 実体実装・Geneve Opt-Out 実装・実機 NIC 前提）を持ち込まない。
    - 責務が大きい場合は 1 PR でレビュー可能な最小単位（例: `M0.3a`, `M0.3b`）に分割する。
 
