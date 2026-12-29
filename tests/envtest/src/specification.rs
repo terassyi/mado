@@ -171,6 +171,7 @@ pub(crate) struct EnvtestSpecification {
     etcd_data_directory: PathBuf,
     certificates_directory: PathBuf,
     service_account_key_path: PathBuf,
+    service_account_public_key_path: PathBuf,
     token_auth_file_path: PathBuf,
 }
 
@@ -180,6 +181,7 @@ impl EnvtestSpecification {
         etcd_data_directory: PathBuf,
         certificates_directory: PathBuf,
         service_account_key_path: PathBuf,
+        service_account_public_key_path: PathBuf,
         token_auth_file_path: PathBuf,
     ) -> Self {
         Self {
@@ -187,6 +189,7 @@ impl EnvtestSpecification {
             etcd_data_directory,
             certificates_directory,
             service_account_key_path,
+            service_account_public_key_path,
             token_auth_file_path,
         }
     }
@@ -212,6 +215,7 @@ impl EnvtestSpecification {
         let etcd_client_port = self.ports.etcd_client_port();
         let api_server_port = self.ports.api_server_port();
         let service_account_key_display = self.service_account_key_path.display();
+        let service_account_public_key_display = self.service_account_public_key_path.display();
 
         vec![
             "--bind-address=127.0.0.1".to_owned(),
@@ -221,7 +225,7 @@ impl EnvtestSpecification {
             format!("--service-cluster-ip-range={SERVICE_CLUSTER_IP_RANGE}"),
             format!("--cert-dir={}", self.certificates_directory.display()),
             format!("--service-account-issuer={SERVICE_ACCOUNT_ISSUER}"),
-            format!("--service-account-key-file={service_account_key_display}"),
+            format!("--service-account-key-file={service_account_public_key_display}"),
             format!("--service-account-signing-key-file={service_account_key_display}"),
             format!("--token-auth-file={}", self.token_auth_file_path.display()),
             "--authorization-mode=RBAC".to_owned(),

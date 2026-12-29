@@ -15,8 +15,9 @@ use std::{
 };
 
 use aws_lc_rs::{
+    encoding::{AsDer, PublicKeyX509Der},
     rand::{SecureRandom, SystemRandom},
-    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair},
+    signature::{ECDSA_P256_SHA256_ASN1_SIGNING, EcdsaKeyPair, KeyPair},
 };
 use http::{HeaderValue, header::AUTHORIZATION};
 use tokio::time::Instant;
@@ -302,13 +303,15 @@ async fn start_with_resources(
     create_private_directory(&certificates_directory)?;
 
     let service_account_key_path = temporary_directory.join("service-account.key");
+    let service_account_public_key_path = temporary_directory.join("service-account.pub");
     let token_auth_file_path = temporary_directory.join("tokens.csv");
     let etcd_log_path = temporary_directory.join("etcd.log");
     let api_server_log_path = temporary_directory.join("kube-apiserver.log");
 
     let bearer_token = BearerToken::generate()?;
-    let signing_key_pem = generate_service_account_signing_key_pem()?;
+    let (signing_key_pem, public_key_pem) = generate_service_account_key_pair_pem()?;
     write_private_file(&service_account_key_path, signing_key_pem.as_bytes())?;
+    write_private_file(&service_account_public_key_path, public_key_pem.as_bytes())?;
     let token_csv = EnvtestSpecification::format_token_csv(&bearer_token);
     write_private_file(&token_auth_file_path, token_csv.as_bytes())?;
 
@@ -325,6 +328,7 @@ async fn start_with_resources(
         etcd_data_directory,
         certificates_directory.clone(),
         service_account_key_path,
+        service_account_public_key_path,
         token_auth_file_path,
     );
 
@@ -447,13 +451,29 @@ fn write_private_file(path: &Path, contents: &[u8]) -> Result<()> {
         })
 }
 
-fn generate_service_account_signing_key_pem() -> Result<String> {
-    let random = SystemRandom::new();
-    let pkcs8_document = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random)
-        .map_err(|_| EnvtestError::ServiceAccountKeyGenerationFailed {
-            reason: "aws-lc-rs failed to generate ECDSA P-256 PKCS#8 key pair",
+pub(crate) fn generate_service_account_key_pair_pem() -> Result<(String, String)> {
+    let key_pair = EcdsaKeyPair::generate(&ECDSA_P256_SHA256_ASN1_SIGNING).map_err(|_| {
+        EnvtestError::ServiceAccountKeyGenerationFailed {
+            reason: "aws-lc-rs failed to generate ECDSA P-256 key pair",
+        }
+    })?;
+    let pkcs8_document =
+        key_pair
+            .to_pkcs8v1()
+            .map_err(|_| EnvtestError::ServiceAccountKeyGenerationFailed {
+                reason: "aws-lc-rs failed to encode ECDSA P-256 PKCS#8 private key",
+            })?;
+    let public_key_der: PublicKeyX509Der<'static> =
+        key_pair.public_key().as_der().map_err(|_| {
+            EnvtestError::ServiceAccountKeyGenerationFailed {
+                reason: "aws-lc-rs failed to encode ECDSA P-256 X.509 SPKI public key",
+            }
         })?;
-    Ok(encode_pem_block("PRIVATE KEY", pkcs8_document.as_ref()))
+
+    Ok((
+        encode_pem_block("PRIVATE KEY", pkcs8_document.as_ref()),
+        encode_pem_block("PUBLIC KEY", public_key_der.as_ref()),
+    ))
 }
 
 fn parse_loopback_uri(scheme: &str, port: NonZeroU16) -> Result<http::Uri> {

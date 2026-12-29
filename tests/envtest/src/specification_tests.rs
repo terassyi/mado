@@ -203,6 +203,7 @@ fn sample_specification() -> EnvtestSpecification {
         PathBuf::from("/tmp/envtest/etcd-data"),
         PathBuf::from("/tmp/envtest/certificates"),
         PathBuf::from("/tmp/envtest/service-account.key"),
+        PathBuf::from("/tmp/envtest/service-account.pub"),
         PathBuf::from("/tmp/envtest/tokens.csv"),
     )
 }
@@ -240,7 +241,7 @@ fn kube_apiserver_arguments_enforce_loopback_rbac_and_no_runtime_config() {
         "--service-cluster-ip-range=10.0.0.0/24",
         "--cert-dir=/tmp/envtest/certificates",
         "--service-account-issuer=https://kubernetes.default.svc",
-        "--service-account-key-file=/tmp/envtest/service-account.key",
+        "--service-account-key-file=/tmp/envtest/service-account.pub",
         "--service-account-signing-key-file=/tmp/envtest/service-account.key",
         "--token-auth-file=/tmp/envtest/tokens.csv",
         "--authorization-mode=RBAC",
@@ -296,4 +297,17 @@ fn envtest_binary_kind_display_matches_binary_name(
     #[case] expected_name: &str,
 ) {
     assert_eq!(binary_kind.to_string(), expected_name);
+}
+
+#[test]
+fn service_account_key_pair_emits_distinct_private_and_public_pem_blocks() {
+    let (private_key_pem, public_key_pem) =
+        crate::control_plane::generate_service_account_key_pair_pem()
+            .expect("service account key pair generation should succeed");
+
+    assert!(private_key_pem.starts_with("-----BEGIN PRIVATE KEY-----\n"));
+    assert!(private_key_pem.ends_with("-----END PRIVATE KEY-----\n"));
+    assert!(public_key_pem.starts_with("-----BEGIN PUBLIC KEY-----\n"));
+    assert!(public_key_pem.ends_with("-----END PUBLIC KEY-----\n"));
+    assert_ne!(private_key_pem, public_key_pem);
 }
