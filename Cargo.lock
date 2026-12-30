@@ -370,9 +370,6 @@ version = "0.1.0"
 [[package]]
 name = "mado-ebpf-common"
 version = "0.1.0"
-dependencies = [
- "rstest",
-]
 
 [[package]]
 name = "mado-gateway"
