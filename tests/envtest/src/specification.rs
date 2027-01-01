@@ -230,6 +230,9 @@ impl EnvtestSpecification {
             format!("--token-auth-file={}", self.token_auth_file_path.display()),
             "--authorization-mode=RBAC".to_owned(),
             "--anonymous-auth=false".to_owned(),
+            // Kubernetes 1.37+ rejects loopback --advertise-address=127.0.0.1 with the
+            // default endpoint reconciler; envtest has no in-cluster pods consuming `kubernetes`.
+            "--endpoint-reconciler-type=none".to_owned(),
         ]
     }
 

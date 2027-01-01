@@ -246,6 +246,7 @@ fn kube_apiserver_arguments_enforce_loopback_rbac_and_no_runtime_config() {
         "--token-auth-file=/tmp/envtest/tokens.csv",
         "--authorization-mode=RBAC",
         "--anonymous-auth=false",
+        "--endpoint-reconciler-type=none",
     ] {
         assert!(
             arguments
