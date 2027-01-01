@@ -572,11 +572,12 @@ async fn wait_for_etcd_ready(
         }
 
         if Instant::now() >= deadline {
+            let log_excerpt = read_log_excerpt(etcd_log_path);
             return Err(EnvtestError::ReadinessTimedOut {
                 binary: EnvtestBinaryKind::Etcd,
                 endpoint: etcd_endpoint.clone(),
                 timeout: ETCD_READINESS_TIMEOUT,
-                last_error,
+                last_error: format!("{last_error}; etcd log: {log_excerpt}"),
             });
         }
 
@@ -743,17 +744,18 @@ async fn wait_for_api_server_ready(
                 "API server `/readyz` returned HTTP {}",
                 response.status().as_u16()
             ),
-            Err(error) => error.to_string(),
+            Err(error) => format_error_chain(&error),
         };
 
         check_all_running(resources, etcd_log_path, api_server_log_path)?;
 
         if Instant::now() >= deadline {
+            let log_excerpt = read_log_excerpt(api_server_log_path);
             return Err(EnvtestError::ReadinessTimedOut {
                 binary: EnvtestBinaryKind::KubeApiserver,
                 endpoint: api_server_endpoint.clone(),
                 timeout: API_SERVER_READINESS_TIMEOUT,
-                last_error,
+                last_error: format!("{last_error}; kube-apiserver log: {log_excerpt}"),
             });
         }
 
@@ -776,6 +778,16 @@ fn build_kube_config(
     }
 
     config
+}
+
+fn format_error_chain(error: &dyn std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut current = error.source();
+    while let Some(source) = current {
+        let _ = write!(&mut message, ": {source}");
+        current = source.source();
+    }
+    message
 }
 
 fn read_log_excerpt(log_path: &Path) -> String {
