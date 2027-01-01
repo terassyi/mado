@@ -28,10 +28,25 @@ pub(crate) fn encode_pem_block(label: &str, der_bytes: &[u8]) -> String {
     output
 }
 
+#[cfg(test)]
 pub(crate) fn decode_first_certificate_der(
     pem_bytes: &[u8],
     certificate_path: &Path,
 ) -> Result<Vec<u8>> {
+    let certificates = decode_all_certificate_ders(pem_bytes, certificate_path)?;
+    certificates
+        .into_iter()
+        .next()
+        .ok_or_else(|| EnvtestError::CertificateParseFailed {
+            path: certificate_path.to_path_buf(),
+            reason: "no PEM CERTIFICATE block found".to_owned(),
+        })
+}
+
+pub(crate) fn decode_all_certificate_ders(
+    pem_bytes: &[u8],
+    certificate_path: &Path,
+) -> Result<Vec<Vec<u8>>> {
     let pem_text =
         std::str::from_utf8(pem_bytes).map_err(|error| EnvtestError::CertificateParseFailed {
             path: certificate_path.to_path_buf(),
@@ -40,23 +55,29 @@ pub(crate) fn decode_first_certificate_der(
 
     let mut inside_certificate = false;
     let mut payload_bytes = Vec::new();
+    let mut certificates = Vec::new();
 
     for raw_line in pem_text.lines() {
         let line = raw_line.trim_end_matches('\r');
         if !inside_certificate {
             if line == CERTIFICATE_BEGIN_MARKER {
                 inside_certificate = true;
+                payload_bytes.clear();
             }
             continue;
         }
 
         if line == CERTIFICATE_END_MARKER {
-            return decode_base64(&payload_bytes).map_err(|reason| {
+            let decoded = decode_base64(&payload_bytes).map_err(|reason| {
                 EnvtestError::CertificateParseFailed {
                     path: certificate_path.to_path_buf(),
                     reason,
                 }
-            });
+            })?;
+            certificates.push(decoded);
+            inside_certificate = false;
+            payload_bytes.clear();
+            continue;
         }
 
         if line.starts_with("-----BEGIN ") || line.starts_with("-----END ") {
@@ -70,15 +91,20 @@ pub(crate) fn decode_first_certificate_der(
         payload_bytes.extend_from_slice(line.as_bytes());
     }
 
-    let reason = if inside_certificate {
-        "missing PEM certificate END marker"
-    } else {
-        "no PEM CERTIFICATE block found"
-    };
-    Err(EnvtestError::CertificateParseFailed {
-        path: certificate_path.to_path_buf(),
-        reason: reason.to_owned(),
-    })
+    if inside_certificate {
+        return Err(EnvtestError::CertificateParseFailed {
+            path: certificate_path.to_path_buf(),
+            reason: "missing PEM certificate END marker".to_owned(),
+        });
+    }
+    if certificates.is_empty() {
+        return Err(EnvtestError::CertificateParseFailed {
+            path: certificate_path.to_path_buf(),
+            reason: "no PEM CERTIFICATE block found".to_owned(),
+        });
+    }
+
+    Ok(certificates)
 }
 
 fn encode_base64(input: &[u8]) -> String {

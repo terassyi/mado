@@ -145,6 +145,16 @@ fn decode_first_certificate_der_selects_first_certificate_block() {
         .expect("bundle containing certificate block should decode");
 
     assert_eq!(decoded, first_certificate_bytes);
+
+    let all_decoded = crate::pem::decode_all_certificate_ders(bundle.as_bytes(), certificate_path)
+        .expect("bundle containing multiple certificate blocks should decode all");
+    assert_eq!(
+        all_decoded,
+        vec![
+            first_certificate_bytes.to_vec(),
+            second_certificate_bytes.to_vec(),
+        ]
+    );
 }
 
 #[rstest]

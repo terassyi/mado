@@ -25,7 +25,7 @@ use tokio::time::Instant;
 use crate::{
     assets::EnvtestAssets,
     error::{EnvtestBinaryKind, EnvtestError, ProcessExitStatus, Result},
-    pem::{decode_first_certificate_der, encode_pem_block},
+    pem::{decode_all_certificate_ders, encode_pem_block},
     specification::{BearerToken, EnvtestSpecification, LoopbackPorts},
 };
 
@@ -684,8 +684,14 @@ async fn wait_for_api_server_certificate(
         check_all_running(resources, etcd_log_path, api_server_log_path)?;
 
         let last_error = match fs::read(certificate_path) {
-            Ok(pem_bytes) => match decode_first_certificate_der(&pem_bytes, certificate_path) {
-                Ok(certificate_der) => return Ok(certificate_der),
+            // kube-apiserver writes a leaf-then-CA bundle (`[leaf, ca]`) to apiserver.crt;
+            // trust the last certificate in the chain as the root anchor (still works when
+            // only a single self-signed certificate is present).
+            Ok(pem_bytes) => match decode_all_certificate_ders(&pem_bytes, certificate_path) {
+                Ok(certificates) => match certificates.into_iter().last() {
+                    Some(root_certificate_der) => return Ok(root_certificate_der),
+                    None => "no PEM CERTIFICATE block found".to_owned(),
+                },
                 Err(error) => error.to_string(),
             },
             Err(error) if error.kind() == ErrorKind::NotFound => {
