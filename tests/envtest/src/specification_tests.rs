@@ -2,8 +2,9 @@
 // spec: docs/spec/crds.md §4.3
 
 use std::{
+    ffi::{OsStr, OsString},
     num::NonZeroU16,
-    os::unix::process::ExitStatusExt,
+    os::unix::{ffi::OsStrExt, process::ExitStatusExt},
     path::{Path, PathBuf},
     process::ExitStatus,
 };
@@ -229,10 +230,11 @@ fn etcd_arguments_bind_only_to_loopback_with_expected_paths_and_ports() {
         "--advertise-client-urls=http://127.0.0.1:12379",
         "--listen-peer-urls=http://127.0.0.1:12380",
     ] {
+        let expected_os_argument = OsStr::new(expected_argument);
         assert!(
             arguments
                 .iter()
-                .any(|argument| argument == expected_argument),
+                .any(|argument| argument.as_os_str() == expected_os_argument),
             "missing expected etcd argument `{expected_argument}` in {arguments:?}"
         );
     }
@@ -258,10 +260,11 @@ fn kube_apiserver_arguments_enforce_loopback_rbac_and_no_runtime_config() {
         "--anonymous-auth=false",
         "--endpoint-reconciler-type=none",
     ] {
+        let expected_os_argument = OsStr::new(expected_argument);
         assert!(
             arguments
                 .iter()
-                .any(|argument| argument == expected_argument),
+                .any(|argument| argument.as_os_str() == expected_os_argument),
             "missing expected kube-apiserver argument `{expected_argument}` in {arguments:?}"
         );
     }
@@ -269,9 +272,44 @@ fn kube_apiserver_arguments_enforce_loopback_rbac_and_no_runtime_config() {
     assert!(
         !arguments
             .iter()
-            .any(|argument| argument.starts_with("--runtime-config")),
+            .any(|argument| argument.as_bytes().starts_with(b"--runtime-config")),
         "kube-apiserver must not pass --runtime-config when verifying GA APIs: {arguments:?}"
     );
+}
+
+#[test]
+fn arguments_preserve_non_utf8_paths_unchanged() {
+    let non_utf8_base = PathBuf::from(OsStr::from_bytes(b"/tmp/envtest-\xff-dir"));
+    let ports = LoopbackPorts::from_ports(
+        nonzero_port(12379),
+        nonzero_port(12380),
+        nonzero_port(16443),
+    )
+    .expect("sample ports must be distinct");
+    let specification = EnvtestSpecification::new(
+        ports,
+        non_utf8_base.join("etcd-data"),
+        non_utf8_base.join("certificates"),
+        non_utf8_base.join("service-account.key"),
+        non_utf8_base.join("service-account.pub"),
+        non_utf8_base.join("tokens.csv"),
+    );
+
+    let expected_etcd_data = OsString::from(OsStr::from_bytes(
+        b"--data-dir=/tmp/envtest-\xff-dir/etcd-data",
+    ));
+    assert!(specification.etcd_arguments().contains(&expected_etcd_data));
+
+    let api_server_arguments = specification.kube_apiserver_arguments();
+    for expected_bytes in [
+        b"--cert-dir=/tmp/envtest-\xff-dir/certificates".as_slice(),
+        b"--service-account-key-file=/tmp/envtest-\xff-dir/service-account.pub".as_slice(),
+        b"--service-account-signing-key-file=/tmp/envtest-\xff-dir/service-account.key".as_slice(),
+        b"--token-auth-file=/tmp/envtest-\xff-dir/tokens.csv".as_slice(),
+    ] {
+        let expected_flag = OsString::from(OsStr::from_bytes(expected_bytes));
+        assert!(api_server_arguments.contains(&expected_flag));
+    }
 }
 
 #[rstest]

@@ -26,7 +26,15 @@ impl EnvtestAssets {
     /// Returns [`EnvtestError::MissingBinary`] if either `etcd` or `kube-apiserver`
     /// is absent or is not a regular file (for example, a directory).
     pub fn from_directory(directory: &Path) -> Result<Self> {
-        let etcd_binary_path = directory.join("etcd");
+        // Normalize an empty path to `.` so `Command::new` executes `./<binary>`
+        // instead of searching `PATH` for a bare filename.
+        let base_directory = if directory.as_os_str().is_empty() {
+            Path::new(".")
+        } else {
+            directory
+        };
+
+        let etcd_binary_path = base_directory.join("etcd");
         if !etcd_binary_path.is_file() {
             return Err(EnvtestError::MissingBinary {
                 binary: EnvtestBinaryKind::Etcd,
@@ -34,7 +42,7 @@ impl EnvtestAssets {
             });
         }
 
-        let kube_apiserver_binary_path = directory.join("kube-apiserver");
+        let kube_apiserver_binary_path = base_directory.join("kube-apiserver");
         if !kube_apiserver_binary_path.is_file() {
             return Err(EnvtestError::MissingBinary {
                 binary: EnvtestBinaryKind::KubeApiserver,

@@ -78,6 +78,28 @@ fn from_directory_accepts_directory_containing_both_binaries() {
     );
 }
 
+#[test]
+fn from_directory_normalizes_empty_path_to_current_directory() {
+    let result = EnvtestAssets::from_directory(Path::new(""));
+    match result {
+        Ok(assets) => {
+            assert_eq!(assets.etcd_binary_path(), Path::new("./etcd"));
+            assert_eq!(
+                assets.kube_apiserver_binary_path(),
+                Path::new("./kube-apiserver")
+            );
+        }
+        Err(EnvtestError::MissingBinary { binary, ref path }) => {
+            let expected_path = match binary {
+                EnvtestBinaryKind::Etcd => Path::new("./etcd"),
+                EnvtestBinaryKind::KubeApiserver => Path::new("./kube-apiserver"),
+            };
+            assert_eq!(path.as_path(), expected_path);
+        }
+        Err(other_error) => panic!("unexpected error for empty directory: {other_error:?}"),
+    }
+}
+
 #[rstest]
 #[case::missing_etcd(false, true, EnvtestBinaryKind::Etcd, "etcd")]
 #[case::missing_kube_apiserver(true, false, EnvtestBinaryKind::KubeApiserver, "kube-apiserver")]

@@ -2,10 +2,11 @@
 // spec: docs/spec/crds.md §4.3
 
 use std::{
+    ffi::OsString,
     fmt::{self, Write as _},
     net::{Ipv4Addr, TcpListener},
     num::NonZeroU16,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
@@ -194,45 +195,53 @@ impl EnvtestSpecification {
         }
     }
 
-    pub(crate) fn etcd_arguments(&self) -> Vec<String> {
+    pub(crate) fn etcd_arguments(&self) -> Vec<OsString> {
         let etcd_client_port = self.ports.etcd_client_port();
         let etcd_peer_port = self.ports.etcd_peer_port();
         let client_url = format!("http://127.0.0.1:{etcd_client_port}");
         let peer_url = format!("http://127.0.0.1:{etcd_peer_port}");
 
         vec![
-            "--name=default".to_owned(),
-            format!("--data-dir={}", self.etcd_data_directory.display()),
-            format!("--listen-client-urls={client_url}"),
-            format!("--advertise-client-urls={client_url}"),
-            format!("--listen-peer-urls={peer_url}"),
-            format!("--initial-advertise-peer-urls={peer_url}"),
-            format!("--initial-cluster=default={peer_url}"),
+            OsString::from("--name=default"),
+            path_flag("--data-dir=", &self.etcd_data_directory),
+            OsString::from(format!("--listen-client-urls={client_url}")),
+            OsString::from(format!("--advertise-client-urls={client_url}")),
+            OsString::from(format!("--listen-peer-urls={peer_url}")),
+            OsString::from(format!("--initial-advertise-peer-urls={peer_url}")),
+            OsString::from(format!("--initial-cluster=default={peer_url}")),
         ]
     }
 
-    pub(crate) fn kube_apiserver_arguments(&self) -> Vec<String> {
+    pub(crate) fn kube_apiserver_arguments(&self) -> Vec<OsString> {
         let etcd_client_port = self.ports.etcd_client_port();
         let api_server_port = self.ports.api_server_port();
-        let service_account_key_display = self.service_account_key_path.display();
-        let service_account_public_key_display = self.service_account_public_key_path.display();
 
         vec![
-            "--bind-address=127.0.0.1".to_owned(),
-            "--advertise-address=127.0.0.1".to_owned(),
-            format!("--secure-port={api_server_port}"),
-            format!("--etcd-servers=http://127.0.0.1:{etcd_client_port}"),
-            format!("--service-cluster-ip-range={SERVICE_CLUSTER_IP_RANGE}"),
-            format!("--cert-dir={}", self.certificates_directory.display()),
-            format!("--service-account-issuer={SERVICE_ACCOUNT_ISSUER}"),
-            format!("--service-account-key-file={service_account_public_key_display}"),
-            format!("--service-account-signing-key-file={service_account_key_display}"),
-            format!("--token-auth-file={}", self.token_auth_file_path.display()),
-            "--authorization-mode=RBAC".to_owned(),
-            "--anonymous-auth=false".to_owned(),
+            OsString::from("--bind-address=127.0.0.1"),
+            OsString::from("--advertise-address=127.0.0.1"),
+            OsString::from(format!("--secure-port={api_server_port}")),
+            OsString::from(format!(
+                "--etcd-servers=http://127.0.0.1:{etcd_client_port}"
+            )),
+            OsString::from(format!(
+                "--service-cluster-ip-range={SERVICE_CLUSTER_IP_RANGE}"
+            )),
+            path_flag("--cert-dir=", &self.certificates_directory),
+            OsString::from(format!("--service-account-issuer={SERVICE_ACCOUNT_ISSUER}")),
+            path_flag(
+                "--service-account-key-file=",
+                &self.service_account_public_key_path,
+            ),
+            path_flag(
+                "--service-account-signing-key-file=",
+                &self.service_account_key_path,
+            ),
+            path_flag("--token-auth-file=", &self.token_auth_file_path),
+            OsString::from("--authorization-mode=RBAC"),
+            OsString::from("--anonymous-auth=false"),
             // Kubernetes 1.37+ rejects loopback --advertise-address=127.0.0.1 with the
             // default endpoint reconciler; envtest has no in-cluster pods consuming `kubernetes`.
-            "--endpoint-reconciler-type=none".to_owned(),
+            OsString::from("--endpoint-reconciler-type=none"),
         ]
     }
 
@@ -242,4 +251,10 @@ impl EnvtestSpecification {
             token.as_ref()
         )
     }
+}
+
+fn path_flag(prefix: &str, path: &Path) -> OsString {
+    let mut flag = OsString::from(prefix);
+    flag.push(path.as_os_str());
+    flag
 }

@@ -527,12 +527,14 @@ jobs:
           rm -rf "${extract_dir}"
           mkdir -p "${extract_dir}"
           tar -xzf "${archive}" -C "${extract_dir}"
-          mapfile -t asset_dirs < <(
-            find "${extract_dir}" -type f -name etcd -executable -printf '%h\n' | sort -u | while IFS= read -r dir; do
-              if [ -f "${dir}/kube-apiserver" ] && [ ! -L "${dir}/kube-apiserver" ] && [ -x "${dir}/kube-apiserver" ]; then
-                printf '%s\n' "${dir}"
-              fi
-            done
+          mapfile -d '' -t asset_dirs < <(
+            find "${extract_dir}" -type f -name etcd -executable -printf '%h\0' \
+              | sort -zu \
+              | while IFS= read -r -d '' dir; do
+                  if [ -f "${dir}/kube-apiserver" ] && [ ! -L "${dir}/kube-apiserver" ] && [ -x "${dir}/kube-apiserver" ]; then
+                    printf '%s\0' "${dir}"
+                  fi
+                done
           )
           if [ "${#asset_dirs[@]}" -ne 1 ]; then
             echo "error: expected exactly 1 directory containing executable etcd and kube-apiserver, found ${#asset_dirs[@]}" >&2

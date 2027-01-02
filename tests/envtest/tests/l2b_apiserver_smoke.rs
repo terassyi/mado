@@ -65,11 +65,19 @@ async fn verify_control_plane_smoke(control_plane: &EnvtestControlPlane) -> Resu
         ));
     }
 
+    let admin_token = config
+        .headers
+        .iter()
+        .find(|(name, _)| *name == http::header::AUTHORIZATION)
+        .and_then(|(_, value)| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .ok_or_else(|| "kube_config must contain a Bearer Authorization header".to_owned())?;
     let debug_output = format!("{control_plane:?}");
     if !debug_output.contains("<redacted>") {
-        return Err(format!(
-            "EnvtestControlPlane Debug output must redact bearer token: {debug_output}"
-        ));
+        return Err("EnvtestControlPlane Debug output must contain `<redacted>`".to_owned());
+    }
+    if admin_token.is_empty() || debug_output.contains(admin_token) {
+        return Err("EnvtestControlPlane Debug output must not expose the bearer token".to_owned());
     }
 
     let client = control_plane
