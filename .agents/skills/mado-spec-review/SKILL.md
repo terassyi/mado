@@ -15,6 +15,7 @@ description: >-
 1. **全体・権限分離 (`node-agent/`, `router/`, `gateway/`, `controller/`, `ctl/`)**
    - 正本: [docs/spec/architecture.md](../../../docs/spec/architecture.md)
    - チェック: `/dev/net/tun` ゼロ、`eth0` 無改変、`mado-node-agent` ネットワーク非露出・秘密鍵なし、`mado-router` 非特権（`CAP_SYS_ADMIN` なし・`EgressRouterConfig` RO のみ・書込 RBAC ゼロ）、`mado-gateway`（v0.1.0 は `aya`/`aya-ebpf`/`mado-bpf-loader`/`rtnetlink` 禁止・`EgressGateway` + `ClusterTrustBundle` RO のみ・`ConfigMap`/`Secret`/`ClusterProfile`/書込 RBAC ゼロ）。
+   - ロードマップ・単一正本整合（`docs/development/roadmap.md §2` / `code-style.md §1`）: 承認根拠のない新規トップレベルディレクトリ・`exclude`・重複 `Cargo.lock`・`ci.yml` へのバージョンハードコードがあれば `[nit]` に格下げせず **`BLOCK`** として指摘し、ドキュメント矛盾も即座に報告する。
 
 2. **データパス・eBPF (`ebpf-common/`, `ebpf/`, `bpf-loader/`, `proto/`, `tunnel/`)**
    - 正本: [docs/spec/datapath.md](../../../docs/spec/datapath.md)

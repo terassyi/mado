@@ -92,6 +92,51 @@ verify-tla:
 # Run all standalone formal verification checks (Kani + TLA+).
 verify-formal: verify-kani verify-tla
 
+# Validate tests/envtest/envtest.sha512 strictly and emit key=value metadata.
+envtest-metadata:
+    @checksum_file="tests/envtest/envtest.sha512"; \
+    line_count="$(awk 'END { print NR }' "${checksum_file}")"; \
+    last_byte="$(tail -c 1 "${checksum_file}" | od -An -tx1 | tr -d '[:space:]')"; \
+    if [ "${line_count}" -ne 1 ] || [ "${last_byte}" != "0a" ]; then \
+        echo "error: ${checksum_file} must contain exactly one newline-terminated line" >&2; \
+        exit 1; \
+    fi; \
+    line="$(cat "${checksum_file}")"; \
+    if [[ ! "${line}" =~ ^[0-9a-f]{128}\ \ (envtest-v(([0-9]+\.[0-9]+)\.[0-9]+)-linux-amd64\.tar\.gz)$ ]]; then \
+        echo "error: unexpected format in ${checksum_file}: ${line}" >&2; \
+        exit 1; \
+    fi; \
+    printf 'archive=%s\nversion=envtest-v%s\nminor=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+
+# Verify tests/envtest/envtest.sha512 minor version matches Cargo.toml k8s-openapi feature.
+check-envtest-version-sync:
+    envtest_minor="$(just envtest-metadata | sed -n 's/^minor=//p')"; \
+    openapi_feature="$(sed -nE 's/^k8s-openapi = .*features = \["v([0-9]+)_([0-9]+)"\].*/\1.\2/p' Cargo.toml)"; \
+    if [ -z "${envtest_minor}" ] || [ -z "${openapi_feature}" ] || [ "${envtest_minor}" != "${openapi_feature}" ]; then \
+        echo "error: Kubernetes version mismatch: tests/envtest/envtest.sha512='${envtest_minor}' vs Cargo.toml k8s-openapi='${openapi_feature}'" >&2; \
+        exit 1; \
+    fi
+
+# Run version-sync, Clippy, Rustdoc, and zero-ring checks for mado-envtest.
+lint-envtest: check-envtest-version-sync
+    cargo clippy -p mado-envtest --all-targets --locked -- -D warnings
+    RUSTDOCFLAGS="-D warnings" cargo doc -p mado-envtest --no-deps --locked
+    ring_tree="$(cargo tree -p mado-envtest --locked --target all --all-features -i ring -e all)"; \
+    if [ -n "${ring_tree}" ]; then \
+        echo "error: forbidden ring dependency detected in mado-envtest:" >&2; \
+        printf '%s\n' "${ring_tree}" >&2; \
+        exit 1; \
+    fi
+
+# Run unit, compile-time, and doctests for mado-envtest.
+test-envtest-unit:
+    cargo test -p mado-envtest --locked --lib --tests
+    cargo test -p mado-envtest --locked --doc
+
+# Run ignored L2B envtest smoke tests (requires KUBEBUILDER_ASSETS).
+test-envtest:
+    cargo test -p mado-envtest --locked --test l2b_apiserver_smoke -- --ignored
+
 # Verify 5-binary Cargo dependency boundaries (direct + transitive via cargo tree).
 check-boundaries:
     bash .agents/skills/mado-verify/scripts/check-boundaries.sh
@@ -107,7 +152,7 @@ check-toolchain-sync:
 
 # Validate GitHub Actions SHA pinning (+ tag verification), workflow syntax, shell scripts, and toolchain sync.
 # Tip: set GITHUB_TOKEN locally if running repeatedly to avoid unauthenticated GitHub API rate limits.
-ci-lint: check-toolchain-sync
+ci-lint: check-toolchain-sync check-envtest-version-sync
     pinact run --check --verify
     actionlint
     shellcheck .agents/skills/mado-verify/scripts/check-boundaries.sh

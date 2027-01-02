@@ -25,7 +25,8 @@ Mado の全ステップは **Red → Green → Refactor** の厳格 TDD で進�
 - I/O・OS 依存境界には最初から **Mockable Trait** を切る（[design-principles.md §3](design-principles.md)）。
 - テスト用実装は **手書き Fake** を基本とし、マクロベース mock クレート等の外部依存は最小限にする。
 - Fake の配置場所:
-  - 各クレートの `test_support` モジュール（`#[cfg(test)]`、または他クレートの統合テストから使う場合のみ dev-only feature）に置く。
+  - 単一クレート完結のものは対象クレートの `#[cfg(test)]`（`test_support` モジュール）または `tests/` に置く。
+  - 複数クレート間で共有するテスト補助・ハーネス（例: `tests/envtest/` の `mado-envtest`）は、本番クレートにテスト用 feature フラグを生やさず、`[dev-dependencies]` 専用の `publish = false` クレートとして切り出す（[engineering-principles.md](../../.agents/rules/engineering-principles.md) §1 準拠）。
   - **本番バイナリへテスト専用コードや Fake を絶対に混入させない。**
 
 ---

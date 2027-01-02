@@ -31,6 +31,7 @@ jobs:
       ebpf: ${{ steps.filter.outputs.ebpf }}
       formal_kani: ${{ steps.filter.outputs.formal_kani }}
       formal_tla: ${{ steps.filter.outputs.formal_tla }}
+      envtest_l2b: ${{ steps.filter.outputs.envtest_l2b }}
       docker: ${{ steps.filter.outputs.docker }}
       ci: ${{ steps.filter.outputs.ci }}
     steps:
@@ -64,6 +65,7 @@ jobs:
               - 'controller/**'
               - 'ctl/**'
               - 'xtask/**'
+              - 'tests/envtest/**'
               - '.agents/skills/mado-verify/**'
               - '.github/workflows/ci.yml'
               - 'aqua.yaml'
@@ -103,6 +105,16 @@ jobs:
               - 'aqua.yaml'
               - 'aqua-checksums.json'
               - '.github/workflows/ci.yml'
+            envtest_l2b:
+              - 'tests/envtest/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'justfile'
+              - 'aqua.yaml'
+              - 'aqua-checksums.json'
+              - '.github/workflows/ci.yml'
             docker:
               - 'Dockerfile'
               - '.dockerignore'
@@ -131,6 +143,8 @@ jobs:
               - 'justfile'
               - 'rust-toolchain.toml'
               - 'Dockerfile'
+              - 'Cargo.toml'
+              - 'tests/envtest/envtest.sha512'
               - '.agents/skills/mado-verify/scripts/**'
 
   ci-lint:
@@ -437,6 +451,98 @@ jobs:
       - name: Run TLA+ smoke model checks in pinned container
         run: just verify-tla
 
+  envtest-l2b:
+    name: Envtest L2B Harness & Smoke Test
+    needs: changes
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch' || needs.changes.outputs.envtest_l2b == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install tools via aqua
+        uses: aquaproj/aqua-installer@966f80266c2191b1b85ff936343ebb7b6d5b9ac1 # v4.2.1
+        with:
+          aqua_version: ${{ env.AQUA_VERSION }}
+          aqua_opts: ""
+
+      - name: Install mold linker
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
+
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update && rustc --version --verbose
+
+      - name: Resolve envtest version and archive from checksum file
+        id: envtest-meta
+        run: just envtest-metadata >> "${GITHUB_OUTPUT}"
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: envtest-l2b
+
+      - name: Cache envtest archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/mado/envtest/${{ steps.envtest-meta.outputs.archive }}
+          key: ${{ steps.envtest-meta.outputs.version }}-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tests/envtest/envtest.sha512') }}
+
+      - name: Download, verify SHA-512, and extract envtest assets
+        env:
+          ENVTEST_VERSION: ${{ steps.envtest-meta.outputs.version }}
+          ENVTEST_ARCHIVE: ${{ steps.envtest-meta.outputs.archive }}
+        run: |
+          set -euo pipefail
+          cache_dir="${HOME}/.cache/mado/envtest"
+          archive="${cache_dir}/${ENVTEST_ARCHIVE}"
+          checksum_file="${GITHUB_WORKSPACE}/tests/envtest/envtest.sha512"
+          mkdir -p "${cache_dir}"
+          if [ ! -f "${archive}" ]; then
+            tmpdir="$(mktemp -d "${cache_dir}/.download.XXXXXX")"
+            trap 'rm -rf "${tmpdir}"' EXIT
+            downloaded_archive="${tmpdir}/${ENVTEST_ARCHIVE}"
+            curl -fsSL \
+              "https://github.com/kubernetes-sigs/controller-tools/releases/download/${ENVTEST_VERSION}/${ENVTEST_ARCHIVE}" \
+              -o "${downloaded_archive}"
+            (cd "${tmpdir}" && sha512sum -c "${checksum_file}")
+            mv "${downloaded_archive}" "${archive}"
+          fi
+          (cd "${cache_dir}" && sha512sum -c "${checksum_file}")
+          extract_dir="${RUNNER_TEMP}/mado-envtest-assets"
+          rm -rf "${extract_dir}"
+          mkdir -p "${extract_dir}"
+          tar -xzf "${archive}" -C "${extract_dir}"
+          mapfile -d '' -t asset_dirs < <(
+            find "${extract_dir}" -type f -name etcd -executable -printf '%h\0' \
+              | sort -zu \
+              | while IFS= read -r -d '' dir; do
+                  if [ -f "${dir}/kube-apiserver" ] && [ ! -L "${dir}/kube-apiserver" ] && [ -x "${dir}/kube-apiserver" ]; then
+                    printf '%s\0' "${dir}"
+                  fi
+                done
+          )
+          if [ "${#asset_dirs[@]}" -ne 1 ]; then
+            echo "error: expected exactly 1 directory containing executable etcd and kube-apiserver, found ${#asset_dirs[@]}" >&2
+            printf '%s\n' "${asset_dirs[@]}" >&2
+            exit 1
+          fi
+          case "${asset_dirs[0]}" in
+            *$'\n'*|*$'\r'*)
+              echo "error: asset directory path contains unexpected control characters" >&2
+              exit 1
+              ;;
+          esac
+          echo "KUBEBUILDER_ASSETS=${asset_dirs[0]}" >> "${GITHUB_ENV}"
+
+      - name: Lint mado-envtest (version sync, clippy, rustdoc, zero-ring)
+        run: just lint-envtest
+
+      - name: Run mado-envtest unit and doctests
+        run: just test-envtest-unit
+
+      - name: Run envtest L2B API server smoke test
+        run: just test-envtest
+
   docker:
     name: Docker Multi-Stage Build Check (5 Binaries & FIPS)
     needs: changes
@@ -535,6 +641,7 @@ jobs:
       - ebpf-l2a
       - formal-kani
       - formal-tla
+      - envtest-l2b
       - docker
     if: always()
     runs-on: ubuntu-24.04
@@ -549,6 +656,7 @@ jobs:
           RESULT_EBPF_L2A: ${{ needs.ebpf-l2a.result }}
           RESULT_FORMAL_KANI: ${{ needs.formal-kani.result }}
           RESULT_FORMAL_TLA: ${{ needs.formal-tla.result }}
+          RESULT_ENVTEST_L2B: ${{ needs.envtest-l2b.result }}
           RESULT_DOCKER: ${{ needs.docker.result }}
         run: |
           set -euo pipefail
@@ -564,6 +672,7 @@ jobs:
             "ebpf-l2a:${RESULT_EBPF_L2A}" \
             "formal-kani:${RESULT_FORMAL_KANI}" \
             "formal-tla:${RESULT_FORMAL_TLA}" \
+            "envtest-l2b:${RESULT_ENVTEST_L2B}" \
             "docker:${RESULT_DOCKER}"; do
             job="${pair%%:*}"
             result="${pair#*:}"

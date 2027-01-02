@@ -56,6 +56,7 @@ mado/
 ├── ctl/                        # bin: madoctl
 ├── xtask/                      # build-ebpf / gen-crds / kani / tla / test-netns
 └── tests/
+    ├── envtest/                # package = "mado-envtest" (publish = false, dev-only L2B envtest ハーネス + envtest.sha512)
     ├── netns-e2e/              # L3A: Linux 6.7+ 5-netns データパス結合
     └── k8s-e2e/                # L3B: 最新 K8s kind (シングル & マルチクラスタ + ClusterProfile + FRR)
 ```
