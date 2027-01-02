@@ -64,7 +64,7 @@ impl fmt::Debug for EnvtestControlPlane {
     }
 }
 
-trait ManagedChild: Send {
+trait ManagedChild: Send + 'static {
     fn check_running(&mut self, log_path: &Path) -> Result<()>;
     fn terminate(&mut self) -> Result<()>;
 }
@@ -77,6 +77,7 @@ trait ProcessSpawner {
         binary: EnvtestBinaryKind,
         binary_path: &Path,
         arguments: &[OsString],
+        runtime_directory: &Path,
         log_path: &Path,
     ) -> Result<Self::Child>;
 
@@ -99,9 +100,10 @@ impl ProcessSpawner for SystemProcessSpawner {
         binary: EnvtestBinaryKind,
         binary_path: &Path,
         arguments: &[OsString],
+        runtime_directory: &Path,
         log_path: &Path,
     ) -> Result<Self::Child> {
-        spawn_process(binary, binary_path, arguments, log_path)
+        spawn_process(binary, binary_path, arguments, runtime_directory, log_path)
     }
 
     async fn wait_for_etcd_ready(
@@ -259,7 +261,11 @@ impl EnvtestControlPlane {
     /// otherwise `kube` appends a duplicate `Authorization` header.
     #[must_use]
     pub fn kube_config(&self) -> kube::Config {
-        self.kube_config_with_token(self.bearer_token.as_ref())
+        build_kube_config(
+            &self.api_server_endpoint,
+            &self.root_certificate_der,
+            Some(&self.bearer_token),
+        )
     }
 
     /// Returns a TLS-verifying [`kube::Config`] authenticated with `bearer_token`.
@@ -269,16 +275,18 @@ impl EnvtestControlPlane {
     /// `Debug` prints `"Sensitive"`). Do not additionally populate `config.auth_info`
     /// without removing `AUTHORIZATION` from `config.headers`.
     ///
-    /// If `bearer_token` cannot form a valid HTTP header value (for example, it contains
-    /// `\r` or `\n`), the `Authorization` header is omitted so the API server fails
-    /// closed with HTTP 401 (`--anonymous-auth=false`). Empty strings and tabs are valid
-    /// HTTP header bytes and are forwarded as-is for the API server to reject.
+    /// `bearer_token` is validated before constructing the header (must be non-empty,
+    /// printable ASCII without whitespace, control characters, or commas). If invalid
+    /// (including leading/trailing whitespace that HTTP/1.1 would strip), the
+    /// `Authorization` header is omitted so the API server fails closed with HTTP 401
+    /// (`--anonymous-auth=false`).
     #[must_use]
     pub fn kube_config_with_token(&self, bearer_token: &str) -> kube::Config {
+        let validated_token = BearerToken::try_from(bearer_token.to_owned()).ok();
         build_kube_config(
             &self.api_server_endpoint,
             &self.root_certificate_der,
-            bearer_token,
+            validated_token.as_ref(),
         )
     }
 
@@ -296,16 +304,24 @@ impl EnvtestControlPlane {
     ///
     /// # Errors
     ///
-    /// Returns [`EnvtestError::ClientConfigurationFailed`] if `bearer_token` cannot be
-    /// encoded into a valid HTTP `Authorization` header or if `kube` fails to build the client.
+    /// Returns [`EnvtestError::ClientConfigurationFailed`] if `bearer_token` is invalid
+    /// (empty, whitespace, control characters, commas, or non-ASCII) or if `kube` fails
+    /// to build the client.
     pub fn client_with_token(&self, bearer_token: &str) -> Result<kube::Client> {
-        HeaderValue::from_str(&format!("Bearer {bearer_token}")).map_err(|error| {
+        let validated_token = BearerToken::try_from(bearer_token.to_owned()).map_err(|reason| {
             EnvtestError::ClientConfigurationFailed {
-                source: kube::Error::HttpError(error.into()),
+                source: kube::Error::Service(Box::new(std::io::Error::new(
+                    ErrorKind::InvalidInput,
+                    reason,
+                ))),
             }
         })?;
-        kube::Client::try_from(self.kube_config_with_token(bearer_token))
-            .map_err(|source| EnvtestError::ClientConfigurationFailed { source })
+        kube::Client::try_from(build_kube_config(
+            &self.api_server_endpoint,
+            &self.root_certificate_der,
+            Some(&validated_token),
+        ))
+        .map_err(|source| EnvtestError::ClientConfigurationFailed { source })
     }
 
     /// Terminates `kube-apiserver`, then `etcd`, and removes the temporary directory.
@@ -329,19 +345,33 @@ impl EnvtestControlPlane {
     }
 }
 
+struct StartedControlPlane<C: ManagedChild> {
+    api_server_endpoint: http::Uri,
+    root_certificate_der: Vec<u8>,
+    bearer_token: BearerToken,
+    resources: ControlPlaneResources<C>,
+}
+
 async fn start_once(assets: &EnvtestAssets) -> Result<EnvtestControlPlane> {
+    let started = start_with_spawner(&SystemProcessSpawner, assets).await?;
+    Ok(EnvtestControlPlane {
+        api_server_endpoint: started.api_server_endpoint,
+        root_certificate_der: started.root_certificate_der,
+        bearer_token: started.bearer_token,
+        resources: started.resources,
+    })
+}
+
+async fn start_with_spawner<S: ProcessSpawner>(
+    spawner: &S,
+    assets: &EnvtestAssets,
+) -> Result<StartedControlPlane<S::Child>> {
     let temporary_directory = create_private_temporary_directory()?;
     let mut resources = ControlPlaneResources::new(temporary_directory.clone());
 
-    let result = start_with_resources(
-        &SystemProcessSpawner,
-        assets,
-        &temporary_directory,
-        &mut resources,
-    )
-    .await;
+    let result = start_inner(spawner, assets, &temporary_directory, &mut resources).await;
     match result {
-        Ok((api_server_endpoint, root_certificate_der, bearer_token)) => Ok(EnvtestControlPlane {
+        Ok((api_server_endpoint, root_certificate_der, bearer_token)) => Ok(StartedControlPlane {
             api_server_endpoint,
             root_certificate_der,
             bearer_token,
@@ -354,7 +384,7 @@ async fn start_once(assets: &EnvtestAssets) -> Result<EnvtestControlPlane> {
     }
 }
 
-async fn start_with_resources<S: ProcessSpawner>(
+async fn start_inner<S: ProcessSpawner>(
     spawner: &S,
     assets: &EnvtestAssets,
     temporary_directory: &Path,
@@ -404,6 +434,7 @@ async fn start_with_resources<S: ProcessSpawner>(
         EnvtestBinaryKind::Etcd,
         assets.etcd_binary_path(),
         &specification.etcd_arguments(),
+        temporary_directory,
         &etcd_log_path,
     )?;
     resources.etcd = Some(etcd_process);
@@ -422,6 +453,7 @@ async fn start_with_resources<S: ProcessSpawner>(
         EnvtestBinaryKind::KubeApiserver,
         assets.kube_apiserver_binary_path(),
         &specification.kube_apiserver_arguments(),
+        temporary_directory,
         &api_server_log_path,
     )?;
     resources.kube_apiserver = Some(api_server_process);
@@ -442,7 +474,7 @@ async fn start_with_resources<S: ProcessSpawner>(
         resources,
         &api_server_endpoint,
         &root_certificate_der,
-        bearer_token.as_ref(),
+        &bearer_token,
         &etcd_log_path,
         &api_server_log_path,
         deadline,
@@ -552,6 +584,7 @@ fn spawn_process(
     binary: EnvtestBinaryKind,
     binary_path: &Path,
     arguments: &[OsString],
+    runtime_directory: &Path,
     log_path: &Path,
 ) -> Result<ManagedProcess> {
     let stdout_file = OpenOptions::new()
@@ -571,8 +604,10 @@ fn spawn_process(
                 source,
             })?;
 
-    let child = Command::new(binary_path)
-        .args(arguments)
+    let absolute_binary_path = std::path::absolute(binary_path)
+        .map_err(|source| EnvtestError::ProcessSpawnFailed { binary, source })?;
+    let mut command = prepare_command(&absolute_binary_path, arguments, runtime_directory);
+    let child = command
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
         .stderr(Stdio::from(stderr_file))
@@ -580,6 +615,22 @@ fn spawn_process(
         .map_err(|source| EnvtestError::ProcessSpawnFailed { binary, source })?;
 
     Ok(ManagedProcess { binary, child })
+}
+
+// Clear the entire ambient environment rather than denylisting individual prefixes so
+// ETCD_*, HTTP_PROXY/HTTPS_PROXY, SSL_CERT_*, KUBECONFIG, and similar overrides cannot
+// redirect or alter either isolated control-plane binary.
+fn prepare_command(
+    binary_path: &Path,
+    arguments: &[OsString],
+    runtime_directory: &Path,
+) -> Command {
+    let mut command = Command::new(binary_path);
+    command.args(arguments);
+    command.current_dir(runtime_directory);
+    command.env_clear();
+    command.env("TMPDIR", runtime_directory);
+    command
 }
 
 fn check_process_running(process: &mut ManagedProcess, log_path: &Path) -> Result<()> {
@@ -611,6 +662,28 @@ fn check_all_running<C: ManagedChild>(
     Ok(())
 }
 
+fn remaining_or_timeout(
+    deadline: Instant,
+    binary: EnvtestBinaryKind,
+    endpoint: &http::Uri,
+    timeout: Duration,
+    last_error: &str,
+    log_path: &Path,
+) -> Result<Duration> {
+    match deadline.checked_duration_since(Instant::now()) {
+        Some(remaining) if !remaining.is_zero() => Ok(remaining),
+        _ => {
+            let log_excerpt = read_log_excerpt(log_path);
+            Err(EnvtestError::ReadinessTimedOut {
+                binary,
+                endpoint: endpoint.clone(),
+                timeout,
+                last_error: format!("{last_error}; {binary} log: {log_excerpt}"),
+            })
+        }
+    }
+}
+
 async fn wait_for_etcd_ready<C: ManagedChild>(
     resources: &mut ControlPlaneResources<C>,
     etcd_client_port: NonZeroU16,
@@ -625,25 +698,14 @@ async fn wait_for_etcd_ready<C: ManagedChild>(
             etcd_process.check_running(etcd_log_path)?;
         }
 
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            let log_excerpt = read_log_excerpt(etcd_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::Etcd,
-                endpoint: etcd_endpoint.clone(),
-                timeout: ETCD_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; etcd log: {log_excerpt}"),
-            });
-        };
-        if remaining.is_zero() {
-            let log_excerpt = read_log_excerpt(etcd_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::Etcd,
-                endpoint: etcd_endpoint.clone(),
-                timeout: ETCD_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; etcd log: {log_excerpt}"),
-            });
-        }
-
+        let remaining = remaining_or_timeout(
+            deadline,
+            EnvtestBinaryKind::Etcd,
+            etcd_endpoint,
+            ETCD_READINESS_TIMEOUT,
+            &last_error,
+            etcd_log_path,
+        )?;
         let probe_timeout = remaining.min(HTTP_PROBE_TIMEOUT);
         last_error = match tokio::time::timeout(
             remaining,
@@ -662,25 +724,14 @@ async fn wait_for_etcd_ready<C: ManagedChild>(
             etcd_process.check_running(etcd_log_path)?;
         }
 
-        let Some(remaining_after_probe) = deadline.checked_duration_since(Instant::now()) else {
-            let log_excerpt = read_log_excerpt(etcd_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::Etcd,
-                endpoint: etcd_endpoint.clone(),
-                timeout: ETCD_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; etcd log: {log_excerpt}"),
-            });
-        };
-        if remaining_after_probe.is_zero() {
-            let log_excerpt = read_log_excerpt(etcd_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::Etcd,
-                endpoint: etcd_endpoint.clone(),
-                timeout: ETCD_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; etcd log: {log_excerpt}"),
-            });
-        }
-
+        let remaining_after_probe = remaining_or_timeout(
+            deadline,
+            EnvtestBinaryKind::Etcd,
+            etcd_endpoint,
+            ETCD_READINESS_TIMEOUT,
+            &last_error,
+            etcd_log_path,
+        )?;
         tokio::time::sleep(READINESS_POLL_INTERVAL.min(remaining_after_probe)).await;
     }
 }
@@ -822,13 +873,16 @@ async fn wait_for_api_server_ready<C: ManagedChild>(
     resources: &mut ControlPlaneResources<C>,
     api_server_endpoint: &http::Uri,
     root_certificate_der: &[u8],
-    bearer_token: &str,
+    bearer_token: &BearerToken,
     etcd_log_path: &Path,
     api_server_log_path: &Path,
     deadline: Instant,
 ) -> Result<()> {
-    let mut probe_config =
-        build_kube_config(api_server_endpoint, root_certificate_der, bearer_token);
+    let mut probe_config = build_kube_config(
+        api_server_endpoint,
+        root_certificate_der,
+        Some(bearer_token),
+    );
     probe_config.default_retry = false;
     probe_config.connect_timeout = Some(HTTP_PROBE_TIMEOUT);
     probe_config.read_timeout = Some(HTTP_PROBE_TIMEOUT);
@@ -841,24 +895,14 @@ async fn wait_for_api_server_ready<C: ManagedChild>(
     loop {
         check_all_running(resources, etcd_log_path, api_server_log_path)?;
 
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            let log_excerpt = read_log_excerpt(api_server_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::KubeApiserver,
-                endpoint: api_server_endpoint.clone(),
-                timeout: API_SERVER_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; kube-apiserver log: {log_excerpt}"),
-            });
-        };
-        if remaining.is_zero() {
-            let log_excerpt = read_log_excerpt(api_server_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::KubeApiserver,
-                endpoint: api_server_endpoint.clone(),
-                timeout: API_SERVER_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; kube-apiserver log: {log_excerpt}"),
-            });
-        }
+        let remaining = remaining_or_timeout(
+            deadline,
+            EnvtestBinaryKind::KubeApiserver,
+            api_server_endpoint,
+            API_SERVER_READINESS_TIMEOUT,
+            &last_error,
+            api_server_log_path,
+        )?;
 
         let request = http::Request::builder()
             .uri("/readyz")
@@ -886,25 +930,14 @@ async fn wait_for_api_server_ready<C: ManagedChild>(
 
         check_all_running(resources, etcd_log_path, api_server_log_path)?;
 
-        let Some(remaining_after_probe) = deadline.checked_duration_since(Instant::now()) else {
-            let log_excerpt = read_log_excerpt(api_server_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::KubeApiserver,
-                endpoint: api_server_endpoint.clone(),
-                timeout: API_SERVER_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; kube-apiserver log: {log_excerpt}"),
-            });
-        };
-        if remaining_after_probe.is_zero() {
-            let log_excerpt = read_log_excerpt(api_server_log_path);
-            return Err(EnvtestError::ReadinessTimedOut {
-                binary: EnvtestBinaryKind::KubeApiserver,
-                endpoint: api_server_endpoint.clone(),
-                timeout: API_SERVER_READINESS_TIMEOUT,
-                last_error: format!("{last_error}; kube-apiserver log: {log_excerpt}"),
-            });
-        }
-
+        let remaining_after_probe = remaining_or_timeout(
+            deadline,
+            EnvtestBinaryKind::KubeApiserver,
+            api_server_endpoint,
+            API_SERVER_READINESS_TIMEOUT,
+            &last_error,
+            api_server_log_path,
+        )?;
         tokio::time::sleep(READINESS_POLL_INTERVAL.min(remaining_after_probe)).await;
     }
 }
@@ -912,13 +945,16 @@ async fn wait_for_api_server_ready<C: ManagedChild>(
 fn build_kube_config(
     api_server_endpoint: &http::Uri,
     root_certificate_der: &[u8],
-    bearer_token: &str,
+    bearer_token: Option<&BearerToken>,
 ) -> kube::Config {
     let mut config = kube::Config::new(api_server_endpoint.clone());
     config.accept_invalid_certs = false;
     config.root_cert = Some(vec![root_certificate_der.to_vec()]);
 
-    if let Ok(mut authorization_value) = HeaderValue::from_str(&format!("Bearer {bearer_token}")) {
+    if let Some(token) = bearer_token
+        && let Ok(mut authorization_value) =
+            HeaderValue::from_str(&format!("Bearer {}", token.as_ref()))
+    {
         authorization_value.set_sensitive(true);
         config.headers.push((AUTHORIZATION, authorization_value));
     }
@@ -1001,6 +1037,7 @@ mod tests {
 
     struct FakeSpawner {
         terminated: Arc<Mutex<Vec<EnvtestBinaryKind>>>,
+        observed_runtime_directory: Arc<Mutex<Option<PathBuf>>>,
         fail_api_server_spawn: bool,
     }
 
@@ -1012,8 +1049,11 @@ mod tests {
             binary: EnvtestBinaryKind,
             _binary_path: &Path,
             _arguments: &[OsString],
+            runtime_directory: &Path,
             _log_path: &Path,
         ) -> Result<Self::Child> {
+            *self.observed_runtime_directory.lock().unwrap() =
+                Some(runtime_directory.to_path_buf());
             if binary == EnvtestBinaryKind::KubeApiserver && self.fail_api_server_spawn {
                 return Err(EnvtestError::ProcessSpawnFailed {
                     binary,
@@ -1044,8 +1084,10 @@ mod tests {
     #[tokio::test]
     async fn api_server_spawn_failure_reaps_etcd_and_removes_temporary_directory() {
         let terminated = Arc::new(Mutex::new(Vec::new()));
+        let observed_runtime_directory = Arc::new(Mutex::new(None));
         let spawner = FakeSpawner {
             terminated: Arc::clone(&terminated),
+            observed_runtime_directory: Arc::clone(&observed_runtime_directory),
             fail_api_server_spawn: true,
         };
         let assets_directory = create_private_temporary_directory()
@@ -1057,12 +1099,7 @@ mod tests {
         let assets =
             EnvtestAssets::from_directory(&assets_directory).expect("stub assets should validate");
 
-        let temporary_directory = create_private_temporary_directory()
-            .expect("runtime temporary directory should be created");
-        let mut resources = ControlPlaneResources::new(temporary_directory.clone());
-
-        let result =
-            start_with_resources(&spawner, &assets, &temporary_directory, &mut resources).await;
+        let result = start_with_spawner(&spawner, &assets).await;
         assert!(matches!(
             result,
             Err(EnvtestError::ProcessSpawnFailed {
@@ -1071,15 +1108,64 @@ mod tests {
             })
         ));
 
-        let cleanup_result = resources.terminate_all();
-        assert!(
-            cleanup_result.is_ok(),
-            "unexpected cleanup error: {cleanup_result:?}"
-        );
+        let runtime_directory = observed_runtime_directory
+            .lock()
+            .unwrap()
+            .clone()
+            .expect("spawner must observe runtime directory");
         assert_eq!(*terminated.lock().unwrap(), vec![EnvtestBinaryKind::Etcd]);
-        assert!(!temporary_directory.exists());
+        assert!(!runtime_directory.exists());
 
         let _ = fs::remove_dir_all(&assets_directory);
+    }
+
+    #[test]
+    fn prepare_command_exposes_only_runtime_tmpdir_and_cwd() {
+        let runtime_directory =
+            create_private_temporary_directory().expect("temporary directory should be created");
+        let output = prepare_command(Path::new("/usr/bin/env"), &[], &runtime_directory)
+            .output()
+            .expect("/usr/bin/env should execute under cleared environment");
+        assert!(output.status.success());
+
+        let stdout = String::from_utf8(output.stdout).expect("TMPDIR output should be UTF-8");
+        assert_eq!(stdout, format!("TMPDIR={}\n", runtime_directory.display()));
+
+        let pwd_output = prepare_command(Path::new("/bin/pwd"), &[], &runtime_directory)
+            .output()
+            .expect("/bin/pwd should execute in runtime directory");
+        assert!(pwd_output.status.success());
+        assert_eq!(
+            String::from_utf8(pwd_output.stdout)
+                .expect("pwd output should be UTF-8")
+                .trim_end(),
+            runtime_directory.to_str().expect("runtime dir UTF-8")
+        );
+
+        let _ = fs::remove_dir_all(&runtime_directory);
+    }
+
+    #[test]
+    fn build_kube_config_omits_header_when_none_and_marks_header_sensitive() {
+        let endpoint: http::Uri = "https://127.0.0.1:6443".parse().expect("valid URI");
+        let root_cert = b"der";
+
+        let unauthenticated = build_kube_config(&endpoint, root_cert, None);
+        assert!(unauthenticated.headers.is_empty());
+
+        let validated_token =
+            BearerToken::try_from("valid-token-123".to_owned()).expect("valid token");
+        let config = build_kube_config(&endpoint, root_cert, Some(&validated_token));
+        let (_, header_value) = config
+            .headers
+            .iter()
+            .find(|(name, _)| *name == AUTHORIZATION)
+            .expect("valid token must set Authorization header");
+        assert!(header_value.is_sensitive());
+        assert_eq!(
+            header_value.to_str().expect("ASCII header"),
+            "Bearer valid-token-123"
+        );
     }
 
     #[test]

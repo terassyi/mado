@@ -92,13 +92,25 @@ verify-tla:
 # Run all standalone formal verification checks (Kani + TLA+).
 verify-formal: verify-kani verify-tla
 
-# Verify tests/envtest/envtest.sha512 minor version matches Cargo.toml k8s-openapi feature.
-check-envtest-version-sync:
-    if [ "$(wc -l < tests/envtest/envtest.sha512)" -ne 1 ]; then \
-        echo "error: tests/envtest/envtest.sha512 must contain exactly one line" >&2; \
+# Validate tests/envtest/envtest.sha512 strictly and emit key=value metadata.
+envtest-metadata:
+    @checksum_file="tests/envtest/envtest.sha512"; \
+    line_count="$(awk 'END { print NR }' "${checksum_file}")"; \
+    last_byte="$(tail -c 1 "${checksum_file}" | od -An -tx1 | tr -d '[:space:]')"; \
+    if [ "${line_count}" -ne 1 ] || [ "${last_byte}" != "0a" ]; then \
+        echo "error: ${checksum_file} must contain exactly one newline-terminated line" >&2; \
         exit 1; \
     fi; \
-    envtest_minor="$(sed -nE 's/^[0-9a-f]{128}  envtest-v([0-9]+\.[0-9]+)\.[0-9]+-linux-amd64\.tar\.gz$/\1/p' tests/envtest/envtest.sha512)"; \
+    line="$(cat "${checksum_file}")"; \
+    if [[ ! "${line}" =~ ^[0-9a-f]{128}\ \ (envtest-v(([0-9]+\.[0-9]+)\.[0-9]+)-linux-amd64\.tar\.gz)$ ]]; then \
+        echo "error: unexpected format in ${checksum_file}: ${line}" >&2; \
+        exit 1; \
+    fi; \
+    printf 'archive=%s\nversion=envtest-v%s\nminor=%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}" "${BASH_REMATCH[3]}"
+
+# Verify tests/envtest/envtest.sha512 minor version matches Cargo.toml k8s-openapi feature.
+check-envtest-version-sync:
+    envtest_minor="$(just envtest-metadata | sed -n 's/^minor=//p')"; \
     openapi_feature="$(sed -nE 's/^k8s-openapi = .*features = \["v([0-9]+)_([0-9]+)"\].*/\1.\2/p' Cargo.toml)"; \
     if [ -z "${envtest_minor}" ] || [ -z "${openapi_feature}" ] || [ "${envtest_minor}" != "${openapi_feature}" ]; then \
         echo "error: Kubernetes version mismatch: tests/envtest/envtest.sha512='${envtest_minor}' vs Cargo.toml k8s-openapi='${openapi_feature}'" >&2; \

@@ -474,22 +474,7 @@ jobs:
 
       - name: Resolve envtest version and archive from checksum file
         id: envtest-meta
-        run: |
-          set -euo pipefail
-          checksum_file="${GITHUB_WORKSPACE}/tests/envtest/envtest.sha512"
-          if [ "$(wc -l < "${checksum_file}")" -ne 1 ]; then
-            echo "error: ${checksum_file} must contain exactly one line" >&2
-            exit 1
-          fi
-          line="$(cat "${checksum_file}")"
-          if [[ ! "${line}" =~ ^[0-9a-f]{128}[[:space:]][[:space:]](envtest-v([0-9]+\.[0-9]+\.[0-9]+)-linux-amd64\.tar\.gz)$ ]]; then
-            echo "error: unexpected format in ${checksum_file}: ${line}" >&2
-            exit 1
-          fi
-          archive="${BASH_REMATCH[1]}"
-          version="envtest-v${BASH_REMATCH[2]}"
-          echo "archive=${archive}" >> "${GITHUB_OUTPUT}"
-          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+        run: just envtest-metadata >> "${GITHUB_OUTPUT}"
 
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3

@@ -15,11 +15,25 @@ const SMOKE_CONFIG_MAP_NAME: &str = "mado-envtest-smoke-config";
 const ENVTEST_CHECKSUM_FILE: &str = include_str!("../envtest.sha512");
 
 fn expected_kubernetes_major_minor() -> Result<(&'static str, &'static str), String> {
-    let checksum_line = ENVTEST_CHECKSUM_FILE.trim();
-    let archive_name = checksum_line
-        .split_whitespace()
-        .nth(1)
-        .ok_or_else(|| format!("missing archive name in envtest.sha512: `{checksum_line}`"))?;
+    let checksum_line = ENVTEST_CHECKSUM_FILE
+        .strip_suffix('\n')
+        .ok_or_else(|| "envtest.sha512 must end with a single newline".to_owned())?;
+    if checksum_line.contains('\n') || checksum_line.contains('\r') {
+        return Err("envtest.sha512 must contain exactly one line".to_owned());
+    }
+    let (digest, archive_name) = checksum_line
+        .split_once("  ")
+        .ok_or_else(|| format!("unexpected format in envtest.sha512: `{checksum_line}`"))?;
+    if digest.len() != 128
+        || !digest
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    {
+        return Err(
+            "envtest.sha512 must begin with a 128-character lowercase SHA-512 hex digest"
+                .to_owned(),
+        );
+    }
     let version_part = archive_name
         .strip_prefix("envtest-v")
         .and_then(|rest| rest.strip_suffix("-linux-amd64.tar.gz"))
